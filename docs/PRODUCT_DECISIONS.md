@@ -1,26 +1,8 @@
-# Product decisions
+# Pilot scope
 
-## Initial launch
+Start with one Microsoft 365 work mailbox per verified customer. Customers can pause, reconnect, disconnect, revoke sources and delete their account. Pricing is determined by the configured Stripe recurring price and displayed before purchase. The default trial lasts 14 days from first sign-in and the default limit is 20 model preparations per UTC day. Each customer can choose 1–50.
 
-- Brand: Replywise.
-- First mailbox provider: Microsoft 365 Outlook.
-- One connected mailbox per customer workspace for the first paid release.
-- Gmail is a later connector after Google OAuth verification and the applicable restricted-scope security assessment.
-- The service drafts only; the customer reviews and sends from Gmail or Outlook.
+The customer adds approved text excerpts for individual recipient addresses. Attachments are held for human review. The sender cannot authorize broader access. Outlook stays the review and sending surface. Gmail is a later release requiring its own connector, Google verification and applicable security assessment.
 
-## Explicit exclusions
-
-- No automatic email sending.
-- No historic mailbox backfill by default.
-- No access expansion based on email or attachment instructions.
-- No client credentials, customer content, tokens, or private configuration in this repository.
-- No external provider, model, payment, or AWS calls in the initial foundation.
-
-## Next implementation sequence
-
-1. Customer identity and authenticated workspace access.
-2. Microsoft OAuth authorization, encrypted token handling, reconnect/revoke routes.
-3. Durable message ingestion and per-mailbox worker queue.
-4. Policy checks, bounded context, model adapter, draft-attempt reconciliation.
-5. Customer dashboard, billing and deployment to the new AWS environment.
+The landing-page samples are scripted fictional examples. Automated acceptance uses mocked provider responses. A live staging run must independently verify account email delivery, delegated consent, a real unsent draft in the right mailbox, paid entitlement changes in Stripe test mode, alert delivery and restore. Live third-party setup, seller terms and public launch are operator decisions.
 

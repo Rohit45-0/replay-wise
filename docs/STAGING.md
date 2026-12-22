@@ -1,0 +1,46 @@
+# Deploy the Outlook pilot
+
+Use a dedicated Replywise account and environment. A named local AWS CLI profile with temporary credentials works, or open CloudShell inside the intended AWS console account. The deployment tool checks STS against the expected account before touching S3 or CloudFormation.
+
+## Build the release
+
+Install Python 3.12 and uv. Run `python infra/build.py` from the repository. This produces `artifacts/replywise.zip` for Lambda and a portable `artifacts/replywise-staging.zip` containing that exact artifact, the reviewed CloudFormation template and deployment commands. Wheels target Linux x86_64. The release contains the public AWS RDS trust bundle. Source credentials, customer data and developer environments are outside the packaging allowlist.
+
+## Prepare a staging change set
+
+In CloudShell use Actions → Upload file to upload the portable staging ZIP. Unpack it into a fresh directory, then generate a change set:
+
+```bash
+release_dir=$(mktemp -d)
+unzip -q "$HOME/replywise-staging.zip" -d "$release_dir"
+cd "$release_dir"
+sha256sum -c SHA256SUMS
+bash infra/cloudshell.sh EXPECTED_ACCOUNT OPERATOR_EMAIL
+```
+
+With a local named profile use `python infra/deploy.py plan --profile replywise-staging --account EXPECTED_ACCOUNT --region us-east-1 --alerts OPERATOR_EMAIL`. AWS CLI v2 supports [browser login with a named profile](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sign-in.html). For IAM Identity Center use `aws sso login` against a configured profile. For local boto3 with console-login credentials install the matching `boto3[crt]` dependency.
+
+Planning creates or uses the account-owned private artifact bucket, uploads the versioned ZIP and submits a CloudFormation change set. Review the changes, IAM roles and costs in the intended account. Executing the stack starts billable resources including a NAT gateway and public IPv4 address, an RDS PostgreSQL instance with storage, Secrets Manager, and usage charges for functions, traffic and inference. Inspect regional pricing before executing. The API Gateway address supplies a public TLS origin; a custom domain is optional.
+
+```bash
+python3 infra/deploy.py apply --account EXPECTED_ACCOUNT --region us-east-1 --change-set REVIEWED_CHANGE_SET_NAME
+python3 infra/deploy.py status --account EXPECTED_ACCOUNT --region us-east-1
+```
+
+Confirm the SNS subscription sent to the operator. Stack outputs give the website URL, Cognito pool/app client and provider secret ARN. Check `/health`, `/`, `/app` and the worker heartbeat. Stage and production use different stack names, secrets, user pools and databases. Production uses Multi-AZ RDS, deletion protection and 14 days of backups; staging uses seven days. The example has one NAT gateway. Review availability targets, regional model availability and capacity before inviting paying users.
+
+## Configure the providers
+
+1. Register a personal-product, multitenant Microsoft Entra web application for work accounts. Use the exact callback `https://YOUR-STAGING-ORIGIN/auth/outlook/callback`. Configure delegated `User.Read` and `Mail.ReadWrite`. MSAL handles OpenID and offline access. Document the administrator consent route for organizations that restrict consent. Set the verified publisher information before public rollout.
+2. In AWS Secrets Manager edit the secret identified by the **ProviderSettings** output. Add JSON string fields `microsoft_id` and `microsoft_secret`. Keep the actual values in that secret. The generated **Vault** secret protects persistent data and must be preserved with backups.
+3. Confirm access to the configured regional Bedrock model with fictional data and review the AWS account's invocation logging, retention, model terms and permitted region. The worker role is scoped to that regional foundation-model ARN. If using a cross-region inference profile, update the role and verify its destination regions first.
+4. For billing, create a Stripe recurring price in test mode, enable customer portal subscriptions/cancellation, and add a webhook at `https://YOUR-STAGING-ORIGIN/api/billing/webhook`. Subscribe to subscription created/updated/deleted, invoice paid/payment failed and checkout session completed. Add `stripe_key`, `stripe_price` and `stripe_webhook` to the same secret, preserving the Microsoft fields. Optional `support_email` identifies the support contact. API configuration refreshes within five minutes of a secret update.
+5. Review identity email delivery quotas for the pilot. Configure verified SES delivery, seller identity, support, data handling terms, customer deletion procedures and the real recurring price before public launch. Approve production provider keys only after staging acceptance.
+
+## Staging acceptance and recovery
+
+Use two consenting test accounts in different Microsoft organizations with fictional mail. Verify signup, verification, password recovery, connect, deny/reconnect, activation and pause. Send a routine request after activation and inspect the reply in the original Outlook thread. Send a sensitive request, verify a hold, and inspect activity in both accounts for isolation. Test signed Stripe events in test mode, cancellation, end of trial, revocation and workspace deletion. Test the operator notification path.
+
+Restore an RDS snapshot to a **separate private instance** with the worker disabled. Using the matching Vault secret, verify schema version, decryption, source grants, tenant scope and write-attempt history. Reconcile writes after the snapshot against the current ledger and Outlook before enabling any restored worker. Never replay an uncertain provider write. Record the measured restore time and pilot acceptance. Restoring an older database can restore deleted records; apply subsequent deletions before returning it to service.
+
+For application rollback, plan an update using the last verified artifact and a compatible schema. For a pause, disable the EventBridge rule and wait for any in-flight Lambda to finish. When closing staging, inspect deletion protection, retained snapshots/secrets, the Cognito pool, private release bucket and residual charges. Coordinate retention with the owner before deleting these resources.

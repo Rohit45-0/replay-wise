@@ -1,0 +1,10 @@
+.git
+.venv
+.local
+.test-tmp
+.pytest_cache
+.env*
+*.sqlite*
+**/__pycache__
+infra/*
+!infra/runtime.lock

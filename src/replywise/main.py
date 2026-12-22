@@ -1,9 +1,14 @@
 from collections.abc import Generator
 from contextlib import asynccontextmanager
 from uuid import UUID
+from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from . import billing, identity, outlook, workspace
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -30,15 +35,53 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(_: FastAPI):
         if runtime_settings.creates_schema_on_start:
             database.create_schema()
-        yield
+        try:
+            yield
+        finally:
+            database.engine.dispose()
 
     app = FastAPI(
+        docs_url=None if runtime_settings.secure_cookies else "/docs",
+        redoc_url=None,
         title="Replywise API",
         version="0.1.0",
         description="Backend foundation for safe, unsent email reply drafts.",
         lifespan=lifespan,
     )
     app.state.database = database
+    app.state.settings = runtime_settings
+    for module in (identity, outlook, workspace, billing):
+        app.include_router(module.router)
+    assets = Path(__file__).with_name("web")
+    app.mount("/assets", StaticFiles(directory=assets), name="assets")
+
+    @app.get("/", include_in_schema=False)
+    @app.get("/app", include_in_schema=False)
+    @app.get("/privacy", include_in_schema=False)
+    @app.get("/terms", include_in_schema=False)
+    def website(request: Request):
+        page = {"/": "index", "/app": "workspace"}.get(request.url.path, "policies")
+        return FileResponse(assets / f"{page}.html")
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request, exc):
+        return JSONResponse({"detail": "Check the fields and try again."}, status_code=422)
+
+    @app.middleware("http")
+    async def browser_security(request: Request, call_next):
+        if (request.url.path.startswith("/api/") and request.method not in {"GET", "HEAD", "OPTIONS"}
+                and request.url.path != "/api/billing/webhook"
+                and (request.headers.get("origin") != runtime_settings.public_url.rstrip("/")
+                     or request.headers.get("x-replywise-action") != "1")):
+            return JSONResponse({"detail": "Use the Replywise website for this action."}, status_code=403)
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+        )
+        return response
     app.add_middleware(
         CORSMiddleware,
         allow_origins=runtime_settings.cors_origins,
@@ -51,24 +94,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         yield from request.app.state.database.session()
 
     def require_development_mode() -> None:
-        if runtime_settings.environment.lower() not in {"development", "test"}:
+        if not (runtime_settings.environment == "test" or
+                (runtime_settings.environment == "development" and runtime_settings.allow_dev_routes)):
             raise HTTPException(status_code=404, detail="Not found.")
 
     @app.get("/health", response_model=HealthRead, tags=["operations"])
-    def health(request: Request) -> HealthRead:
+    def health(request: Request):
         healthy = request.app.state.database.healthcheck()
+        if not healthy:
+            return JSONResponse({"status": "degraded", "database": "unavailable"}, status_code=503)
         return HealthRead(
             status="ok" if healthy else "degraded",
             database="ok" if healthy else "unavailable",
         )
 
     @app.get("/v1/product", tags=["product"])
-    def product_contract() -> dict[str, str | bool]:
+    def product_contract() -> dict[str, str | bool | int]:
         return {
             "name": "Replywise",
             "automatic_sending": False,
             "drafts_require_human_send": True,
-            "live_provider_integrations": False,
+            "live_provider_integrations": bool(runtime_settings.microsoft_id and runtime_settings.model),
+            "account_setup": bool(runtime_settings.cognito_client),
+            "trial_days": runtime_settings.trial_days,
+            "support": runtime_settings.support_email,
         }
 
     @app.post(
