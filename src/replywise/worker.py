@@ -1,4 +1,4 @@
-"""Poll bounded Inbox windows and persist work before making any Outlook write."""
+"""Poll bounded Inbox windows and persist work before making any mailbox write."""
 import logging
 import time
 from datetime import UTC, datetime
@@ -10,6 +10,8 @@ from .access import audit, entitled, seal, unseal
 from .config import get_settings
 from .database import Database
 from .drafting import disposition, prepare
+from .gmail import HistoryExpired
+from .gmail_auth import gmail_for
 from .outlook import Reconnect, address, epoch, graph_for
 from .pilot_models import Account, Job, Source, now
 from .workspace import preferences
@@ -26,11 +28,10 @@ def enabled(owner):
     return owner and owner.active and owner.token_cache and entitled(owner)
 
 
-def ingest(db, owner, graph, end):
-    page = graph.arrivals(owner.cursor, end, owner.next_page)
-    for message in page["value"]:
+def enqueue(db, owner, messages):
+    for message in messages:
         received = epoch(message["receivedDateTime"])
-        if not owner.since <= received < end:
+        if received < owner.since:
             continue
         where = (Job.workspace_id == owner.workspace_id, Job.mailbox_key == owner.mailbox_key,
                  Job.message_id == message["id"])
@@ -38,6 +39,11 @@ def ingest(db, owner, graph, end):
             db.add(Job(workspace_id=owner.workspace_id, mailbox_key=owner.mailbox_key,
                        message_id=message["id"], received=received))
             db.flush()
+
+
+def ingest(db, owner, graph, end):
+    page = graph.arrivals(owner.cursor, end, owner.next_page)
+    enqueue(db, owner, (m for m in page["value"] if epoch(m["receivedDateTime"]) < end))
     owner.next_page = page.get("@odata.nextLink", "")
     owner.window_end = end if owner.next_page else 0
     if not owner.next_page:
@@ -55,6 +61,21 @@ def scan(database, wid, cfg):
         if now() - owner.last_poll < 20:
             return
         owner.last_poll = now()
+        if owner.provider == "gmail":
+            try:
+                rows, checkpoint, token = gmail_for(owner, cfg).changes(
+                    owner.gmail_history_id, owner.next_page, owner.since)
+            except HistoryExpired:
+                owner.active = False
+                owner.error = "Gmail history expired. Activate again to monitor new arrivals."
+                audit(db, owner, "Paused after Gmail checkpoint expired")
+                return
+            enqueue(db, owner, rows)
+            owner.next_page = token
+            if not token:
+                owner.gmail_history_id = checkpoint
+            owner.error = ""
+            return
         end = owner.window_end or min(now() - 5, owner.cursor + 86400)
         if end > owner.cursor:
             ingest(db, owner, graph_for(owner, cfg), end)
@@ -77,7 +98,7 @@ def claim(database, wid):
             return
         # This transaction must commit before any provider write. After a crash the claim
         # remains visible for human reconciliation and will never be selected for retry.
-        job.state, job.reason = "uncertain", "Processing interrupted or in progress. Check Outlook Drafts."
+        job.state, job.reason = "uncertain", "Processing interrupted or in progress. Check your mailbox Drafts."
         return job.id
 
 
@@ -93,7 +114,7 @@ def process(database, wid, jid, cfg):
         if not owner.start_hour <= datetime.now(UTC).hour < owner.end_hour:
             job.state, job.reason = "queued", ""
             return
-        graph = graph_for(owner, cfg)
+        graph = gmail_for(owner, cfg) if owner.provider == "gmail" else graph_for(owner, cfg)
         try:
             message = graph.message(job.message_id)
         except httpx.HTTPStatusError as exc:
@@ -103,6 +124,9 @@ def process(database, wid, jid, cfg):
             raise
         if message.get("id") != job.message_id or epoch(message["receivedDateTime"]) != job.received:
             job.state, job.reason = "held", "Message identity changed."
+            return
+        if message.get("reviewReason"):
+            job.state, job.reason = "held", message["reviewReason"]
             return
         job.title = seal(cfg, (message.get("subject") or "(No subject)")[:180])
         state, reason = disposition(message, owner)
@@ -134,9 +158,9 @@ def process(database, wid, jid, cfg):
             return
         job.source_ids = "\n".join([d.title for d in documents if str(d.id) in used])
         # Serialize with pause, deletion and source revocation through this workspace lock.
-        # The only Graph write in this service creates an unsent reply in the source thread.
-        job.draft_id = graph.draft(job.message_id, text + ("\n\n" + pref.signature if pref.signature else ""))
-        job.state, job.reason = "drafted", "Unsent reply created in Outlook."
+        # Both providers create a single unsent reply in the source thread.
+        job.draft_id = graph.draft(message, text + ("\n\n" + pref.signature if pref.signature else ""))
+        job.state, job.reason = "drafted", "Unsent reply created in Drafts."
 
 
 def tick(database, cfg, seconds=40):
@@ -164,9 +188,9 @@ def tick(database, cfg, seconds=40):
                     owner.last_poll = now()
                     if isinstance(exc, Reconnect):
                         owner.active, owner.token_cache = False, ""
-                        owner.error = "Microsoft requires reconnection."
+                        owner.error = "Reconnect your mailbox to continue."
                     else:
-                        owner.error = "Worker needs attention. Inspect held items and Outlook Drafts."
+                        owner.error = "Worker needs attention. Inspect held items and your mailbox Drafts."
             log.warning("Mailbox processing needs attention (%s)", type(exc).__name__)
 
 

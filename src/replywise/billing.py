@@ -20,7 +20,7 @@ def payments(cfg):
 def checkout(owner: Account = Depends(account), cfg: Settings = Depends(settings), db: Session = Depends(database)):
     api = payments(cfg)
     if not owner.token_cache:
-        raise HTTPException(409, "Connect Outlook before subscribing.")
+        raise HTTPException(409, "Connect your mailbox before subscribing.")
     if not owner.stripe_customer:
         customer = api.customers.create({"metadata": {"workspace": str(owner.workspace_id)}},
                                         options={"idempotency_key": "customer-" + str(owner.workspace_id)})

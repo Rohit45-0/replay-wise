@@ -32,6 +32,8 @@ def ms_client(cfg, cache):
 @router.post("/api/outlook/connect")
 def connect(session: Login = Depends(login), owner: Account = Depends(account),
             db: Session = Depends(database), cfg: Settings = Depends(settings)):
+    if owner.provider == "gmail":
+        raise HTTPException(409, "This workspace already belongs to a Gmail mailbox.")
     flow = ms_client(cfg, msal.SerializableTokenCache()).initiate_auth_code_flow(
         SCOPES, redirect_uri=cfg.public_url.rstrip("/") + "/auth/outlook/callback", prompt="select_account")
     session.flow = seal(cfg, json.dumps(flow))
@@ -48,7 +50,7 @@ def callback(request: Request, session: Login = Depends(login), owner: Account =
     if not session.flow or session.flow_until <= now():
         raise HTTPException(400, "Connection request expired. Start again in your workspace.")
     flow = json.loads(unseal(cfg, session.flow))
-    if not params.get("state") or params["state"] != flow.get("state"):
+    if flow.get("provider") == "gmail" or not params.get("state") or params["state"] != flow.get("state"):
         raise HTTPException(400, "Invalid connection request.")
     session.flow = ""
     session.flow_until = 0
@@ -150,8 +152,8 @@ class Graph:
                 history.append({"date": row[date_field], "text": row.get("bodyPreview", "")[:500]})
         return sorted(history, key=lambda item: item["date"])
 
-    def draft(self, message_id, text):
-        path = "/me/mailFolders/inbox/messages/" + quote(message_id, safe="") + "/createReply"
+    def draft(self, message, text):
+        path = "/me/mailFolders/inbox/messages/" + quote(message["id"], safe="") + "/createReply"
         response = httpx.post(GRAPH + path, headers=self.headers, timeout=15,
                               json={"message": {"body": {"contentType": "Text", "content": text}}})
         response.raise_for_status()

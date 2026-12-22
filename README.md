@@ -1,6 +1,6 @@
 # Replywise
 
-Replywise is an Outlook-first drafting assistant. The website has an interactive sample inbox. Customers sign up, verify their email, connect a Microsoft 365 work mailbox and explicitly enable unsent reply drafts. The workspace shows drafts, held items, usage settings, approved sources, account controls and billing.
+Replywise is a Gmail and Outlook drafting assistant. The website has an interactive sample inbox. Customers sign up, verify their email, connect a Gmail or Microsoft 365 work mailbox and explicitly enable unsent reply drafts. The workspace shows drafts, held items, usage settings, approved sources, account controls and billing.
 
 ## Local preview
 
@@ -13,13 +13,13 @@ $env:REPLYWISE_ENVIRONMENT = 'development'
 .\.venv\Scripts\python -m uvicorn --app-dir src replywise.main:app --host 127.0.0.1 --port 8000
 ```
 
-Visit http://127.0.0.1:8000 for the interactive fictional demo or /app for the workspace. Customer sign-in requires a Cognito app client. Microsoft consent, Bedrock and Stripe require their own configuration. Store provider secrets in the environment outside the source directory during local integration work. Use fictional content for tests.
+Visit http://127.0.0.1:8000 for the interactive fictional demo or /app for the workspace. Customer sign-in requires a Cognito app client. Google and Microsoft consent, Bedrock and Stripe require their own configuration. Store provider secrets in the environment outside the source directory during local integration work. Use fictional content for tests.
 
 ```powershell
 .\.venv\Scripts\python -m pytest
 ```
 
-The suite exercises the HTTP routes, database migrations, tenant isolation, session handling, Microsoft consent state, billing signatures, policy decisions and durable write attempts. External services in these tests are doubles. CI additionally runs the pilot tests against PostgreSQL.
+The suite exercises the HTTP routes, database migrations, tenant isolation, session handling, mailbox consent state, billing signatures, policy decisions and durable write attempts. External services in these tests are doubles. CI additionally runs the pilot tests against PostgreSQL.
 
 ## Staging
 

@@ -24,6 +24,14 @@ class Account(Base):
     mailbox_email: Mapped[str] = mapped_column(String(320), default="")
     token_cache: Mapped[str] = mapped_column(Text, default="")
     active: Mapped[bool] = mapped_column(default=False)
+    gmail_history_id: Mapped[str | None] = mapped_column(String(40))
+
+    @property
+    def provider(self):
+        if not self.mailbox_key:
+            return None
+        return "gmail" if self.mailbox_key.startswith("gmail:") else "outlook"
+
     cursor: Mapped[int] = mapped_column(BigInteger, default=0)
     window_end: Mapped[int] = mapped_column(BigInteger, default=0)
     next_page: Mapped[str] = mapped_column(Text, default="")

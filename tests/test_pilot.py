@@ -6,6 +6,12 @@ import json
 import os
 from types import SimpleNamespace
 import uuid
+import base64
+from email import policy
+from email.parser import BytesParser
+from urllib.parse import parse_qs, urlsplit
+
+import httpx
 
 import pytest
 from cryptography.fernet import Fernet
@@ -13,7 +19,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select, text
 from sqlalchemy.engine import make_url
 
-from replywise import billing, drafting, identity, outlook, worker
+from replywise import billing, drafting, gmail, gmail_auth, identity, outlook, worker
 from replywise.access import seal
 from replywise.config import Settings
 from replywise.main import create_app
@@ -207,3 +213,130 @@ def test_billing_uses_verified_event_and_current_subscription(pilot, monkeypatch
     for _ in range(2):
         assert client.post("/api/billing/webhook",content=event,headers={"stripe-signature":f"t={ts},v1={sig}"}).status_code==200
     assert client.get("/api/workspace").json()["paid_until"] == item.current_period_end
+
+def start_gmail(client, cfg):
+    cfg.google_client_id, cfg.google_client_secret = "test-id", "test-secret"
+    query = parse_qs(urlsplit(client.post("/api/gmail/connect").json()["url"]).query)
+    assert set(query["scope"][0].split()) == gmail_auth.SCOPES
+    assert query["code_challenge_method"] == ["S256"]
+    assert query["access_type"] == ["offline"]
+    assert query["redirect_uri"] == [ORIGIN + "/auth/gmail/callback"]
+    return query
+
+
+def test_gmail_consent_boundaries(pilot, monkeypatch):
+    client, db, cfg = pilot
+    assert client.post("/api/gmail/connect").status_code == 401
+    signin(client)
+    assert client.post("/api/gmail/connect").status_code == 503
+    state = start_gmail(client, cfg)["state"][0]
+    uri = "/auth/gmail/callback"
+    assert client.get(uri, params={"state": "other"}).status_code == 400
+    assert client.get("/auth/outlook/callback", params={"state": state}).status_code == 400
+    assert client.get(uri, params={"state": state, "error": "access_denied"},
+                      follow_redirects=False).headers["location"].endswith("denied")
+    assert client.get(uri, params={"state": state, "code": "replay"}).status_code == 400
+    state = start_gmail(client, cfg)["state"][0]
+    monkeypatch.setattr(gmail_auth, "token_request", lambda *a, **kw: httpx.Response(
+        200, request=httpx.Request("POST", gmail_auth.TOKEN_URL), json={"scope": "openid"}))
+    assert client.get(uri, params={"state": state, "code": "partial"},
+                      follow_redirects=False).headers["location"].endswith("permissions")
+    assert not client.get("/api/workspace").json()["connected"]
+
+
+def test_gmail_worker_from_consent_through_unsent_draft(pilot, monkeypatch):
+    client, database, cfg = pilot
+    signin(client)
+    flow = start_gmail(client, cfg)
+    t = now()
+    query_log, writes = [], []
+    def response(url, body, status=200):
+        return httpx.Response(status, json=body, request=httpx.Request("GET", url))
+    def post(url, **kw):
+        if url == gmail_auth.TOKEN_URL:
+            data = kw["data"]
+            digest = hashlib.sha256(data["code_verifier"].encode()).digest()
+            assert base64.urlsafe_b64encode(digest).decode().rstrip("=") == flow["code_challenge"][0]
+            return response(url, {"scope": " ".join(gmail_auth.SCOPES), "access_token": "test-access",
+                                  "refresh_token": "test-refresh", "expires_in": 3600})
+        if url == "https://oauth2.googleapis.com/revoke":
+            assert kw["data"] == {"token": "test-refresh"}
+            return response(url, {})
+        assert url == gmail.BASE + "/drafts"
+        doc = kw["json"]["message"]
+        assert doc["threadId"] == "thread-1"
+        raw = BytesParser(policy=policy.default).parsebytes(base64.urlsafe_b64decode(doc["raw"]))
+        assert raw["To"] == "jules@example.com" and raw["Subject"] == "Workshop"
+        assert raw["In-Reply-To"] == "<source@example.com>" and raw["References"] == "<source@example.com>"
+        assert "Cedar Room" in raw.get_content()
+        writes.append(doc)
+        return response(url, {"id": "draft-1", "message": {"threadId": "thread-1"}})
+    def get(url, **kw):
+        assert kw["headers"]["Authorization"] == "Bearer test-access"
+        params = kw.get("params", {})
+        if url == "https://openidconnect.googleapis.com/v1/userinfo":
+            return response(url, {"sub": "google-user-1"})
+        if url == gmail.BASE + "/profile":
+            return response(url, {"historyId": "100", "emailAddress": "ada@example.com"})
+        if url == gmail.BASE + "/history":
+            query_log.append(dict(params))
+            assert params["labelId"] == "INBOX" and params["historyTypes"] == "messageAdded"
+            if params["startHistoryId"] == "200":
+                return response(url, {}, status=404)
+            assert params["startHistoryId"] == "100"
+            ids = ["old", "new"] if "pageToken" not in params else ["new"]
+            result = {"historyId": "200", "history": [{"messagesAdded": [{"message": {"id": i}} for i in ids]}]}
+            if "pageToken" not in params:
+                result["nextPageToken"] = "page2"
+            return response(url, result)
+        if url.startswith(gmail.BASE + "/messages/"):
+            mid = url.rsplit("/", 1)[1]
+            when = t + 5 if mid == "new" else t - 3600
+            row = {"id": mid, "internalDate": str(when * 1000), "sizeEstimate": 600, "labelIds": ["INBOX"]}
+            if params["format"] == "full":
+                assert mid == "new"
+                headers = {"Subject": "Workshop", "From": "Jules <jules@example.com>", "To": "ada@example.com",
+                           "Message-ID": "<source@example.com>"}
+                row.update(threadId="thread-1", payload={"headers": [{"name": k, "value": v} for k,v in headers.items()],
+                    "mimeType": "text/plain", "body": {"data": base64.urlsafe_b64encode(b"Which room?").decode()}})
+            return response(url, row)
+        assert url == gmail.BASE + "/threads/thread-1"
+        return response(url, {"id": "thread-1", "messages": [{"id": "new", "labelIds": ["INBOX"]}]})
+    monkeypatch.setattr(gmail.httpx, "get", get)
+    monkeypatch.setattr(gmail.httpx, "post", post)
+    monkeypatch.setattr(worker, "prepare", lambda *args: ("The workshop is in the Cedar Room.", ["incoming"]))
+    uri = "/auth/gmail/callback"
+    params = {"state": flow["state"][0], "code": "test"}
+    assert client.get(uri, params=params, follow_redirects=False).headers["location"].endswith("ready")
+    assert client.get(uri, params=params).status_code == 400
+    dashboard = client.get("/api/workspace").json()
+    assert dashboard["provider"] == "gmail" and dashboard["connected"] and not dashboard["active"]
+    assert client.post("/api/outlook/connect").status_code == 409
+    assert client.post("/api/workspace/activate").status_code == 200
+    for i in range(3):
+        with database.session_factory.begin() as db:
+            owner = db.scalar(select(Account))
+            owner.last_poll = 0
+            assert "test-refresh" not in owner.token_cache
+        worker.tick(database, cfg)
+    assert len(writes) == 1 and len(query_log) == 3
+    dashboard = client.get("/api/workspace").json()
+    assert [j["state"] for j in dashboard["jobs"]] == ["drafted"]
+    assert not dashboard["active"] and "history expired" in dashboard["error"]
+    assert client.post("/api/workspace/disconnect").status_code == 200
+    assert not client.get("/api/workspace").json()["connected"]
+
+
+def test_gmail_refuses_attachments_and_third_party_threads():
+    attached = {"mimeType": "multipart/mixed", "parts": [{"mimeType": "text/plain", "body": {}},
+                {"mimeType": "application/pdf", "filename": "x.pdf", "body": {"attachmentId": "a"}}]}
+    with pytest.raises(ValueError, match="Attachment"):
+        gmail.plain_body(attached)
+    api = gmail.Gmail("fake")
+    row = {"id": "other", "threadId": "t", "internalDate": str(now()*1000), "labelIds": ["SENT"],
+           "payload": {"headers": [{"name": "From", "value": "ada@example.com"},
+                                   {"name": "To", "value": "third@example.com"}]}}
+    api.get = lambda *a: {"id": "t", "messages": [row]}
+    with pytest.raises(ValueError):
+        api.history({"conversationId": "t", "id": "source", "receivedDateTime": outlook.iso(now())},
+                    "ada@example.com", "jules@example.com")

@@ -1,4 +1,4 @@
-# Deploy the Outlook pilot
+# Deploy the Replywise pilot
 
 Use a dedicated Replywise account and environment. A named local AWS CLI profile with temporary credentials works, or open CloudShell inside the intended AWS console account. The deployment tool checks STS against the expected account before touching S3 or CloudFormation.
 
@@ -36,6 +36,14 @@ Confirm the SNS subscription sent to the operator. Stack outputs give the websit
 3. Confirm access to the configured regional Bedrock model with fictional data and review the AWS account's invocation logging, retention, model terms and permitted region. The worker role is scoped to that regional foundation-model ARN. If using a cross-region inference profile, update the role and verify its destination regions first.
 4. For billing, create a Stripe recurring price in test mode, enable customer portal subscriptions/cancellation, and add a webhook at `https://YOUR-STAGING-ORIGIN/api/billing/webhook`. Subscribe to subscription created/updated/deleted, invoice paid/payment failed and checkout session completed. Add `stripe_key`, `stripe_price` and `stripe_webhook` to the same secret, preserving the Microsoft fields. Optional `support_email` identifies the support contact. API configuration refreshes within five minutes of a secret update.
 5. Review identity email delivery quotas for the pilot. Configure verified SES delivery, seller identity, support, data handling terms, customer deletion procedures and the real recurring price before public launch. Approve production provider keys only after staging acceptance.
+
+## Enable Gmail for staging
+
+In a dedicated personal Replywise Google Cloud project, enable the Gmail API. Set up Google Auth Platform branding, an External audience in Testing, and add the consenting Gmail address under Test users. In Data Access select `openid`, `https://www.googleapis.com/auth/gmail.readonly` and `https://www.googleapis.com/auth/gmail.compose`. Create a **Web application** OAuth client. Its authorized redirect URI is the exact staging origin followed by `/auth/gmail/callback`.
+
+Save `google_client_id` and `google_client_secret` in the **ProviderSettings** AWS secret alongside existing fields. No Google credentials belong in the repository or browser code. Open the workspace, select **Connect Gmail**, approve the requested permissions, and select **Activate drafts**. Testing-mode grants can expire after seven days. For public access complete the restricted-scope verification and applicable security assessment. See [Google’s Gmail scopes](https://developers.google.com/workspace/gmail/api/auth/scopes).
+
+For live acceptance, use a consenting test mailbox, then deliver a new fictional plain-text request. Check that exactly one unsent reply appears in the original Gmail thread. Check pause, disconnect and revocation before enabling broader access.
 
 ## Staging acceptance and recovery
 

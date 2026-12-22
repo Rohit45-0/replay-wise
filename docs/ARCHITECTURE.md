@@ -1,10 +1,12 @@
 # Architecture
 
-The website and FastAPI endpoints share an origin. Cognito verifies customer email, handles password recovery and authenticates users. The server turns a verified Cognito subject into an opaque eight-hour session. Browser writes require the configured origin and a custom request header. Workspace ownership comes from the session. Microsoft consent is independent of customer sign-in and bound to the session that started it.
+The website and FastAPI endpoints share an origin. Cognito verifies customer email, handles password recovery and authenticates users. The server turns a verified Cognito subject into an opaque eight-hour session. Browser writes require the configured origin and a custom request header. Workspace ownership comes from the session. Mailbox consent is independent of customer sign-in and bound to the session that started it.
+
+Gmail uses a Google OAuth web client, session-bound state and PKCE, and encrypted offline access credentials. The Gmail mailbox key uses Google's stable subject. Activation records the current Gmail history ID. The worker reads new Inbox message additions and commits each page with its ledger entries. An expired history checkpoint pauses the mailbox until the owner activates again. Gmail drafts use the source thread ID, matching subject and RFC reply headers.
 
 The Outlook worker polls Inbox receipt windows from the activation timestamp. It keeps the next page and the enqueued immutable message IDs in the same transaction. A unique database constraint associates each message with its workspace and Microsoft mailbox identity. Pausing stops intake. Resuming establishes a fresh activation boundary. Working hours control processing of eligible queued arrivals.
 
-Each account row serializes the worker and changes to policy, approved sources, connection or account. A worker commits a durable claim before processing a message. If it exits unexpectedly, the activity stays uncertain. Checking an uncertain item in Outlook and marking it reviewed closes the activity. It never resubmits the provider write.
+Each account row serializes the worker and changes to policy, approved sources, connection or account. A worker commits a durable claim before processing a message. If it exits unexpectedly, the activity stays uncertain. Checking an uncertain item in the connected mailbox and marking it reviewed closes the activity. It never resubmits the provider write.
 
 The worker uses the selected message, bounded Inbox and Sent Items conversation previews and approved excerpts for that recipient. It holds attachments and ambiguous recipients. The Bedrock request receives bounded, untrusted inputs. Output requires validated quotes from known sources. Deterministic checks and model review reduce risk but do not establish factual correctness. The only Microsoft write creates an unsent reply draft.
 

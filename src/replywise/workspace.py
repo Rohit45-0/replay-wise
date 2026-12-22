@@ -7,6 +7,8 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from .access import account, audit, database, entitled, seal, settings, unseal
+from .gmail_auth import configured as gmail_configured, gmail_for, revoke_grant
+from .outlook import Reconnect
 from .billing import payments
 from .config import Settings
 from .identity import identity
@@ -52,7 +54,7 @@ def dashboard(owner: Account = Depends(account), cfg: Settings = Depends(setting
                       .order_by(Job.received.desc()).limit(60))
     docs = db.scalars(select(Source).where(Source.workspace_id == owner.workspace_id).order_by(Source.title))
     events = db.scalars(select(Audit).where(Audit.workspace_id == owner.workspace_id).order_by(Audit.at.desc()).limit(15))
-    return {"email": db.get(Workspace, owner.workspace_id).owner_email, "mailbox": owner.mailbox_email,
+    return {"provider": owner.provider, "gmail_configured": gmail_configured(cfg), "email": db.get(Workspace, owner.workspace_id).owner_email, "mailbox": owner.mailbox_email,
             "connected": bool(owner.token_cache), "active": owner.active, "error": owner.error,
             "trial_until": owner.trial_until, "paid_until": owner.paid_until, "entitled": entitled(owner),
             "billing_configured": bool(cfg.stripe_price and cfg.stripe_key and cfg.stripe_webhook),
@@ -105,7 +107,14 @@ def activate(owner: Account = Depends(account), cfg: Settings = Depends(settings
     if not owner.token_cache or not cfg.model or not entitled(owner):
         raise HTTPException(409, "Activation requires a connected mailbox, configured model and current plan.")
     if not owner.active:
-        owner.cursor = owner.since = now() + 1
+        if owner.provider == "gmail":
+            try:
+                owner.since = now()
+                owner.gmail_history_id = gmail_for(owner, cfg).get("/profile", {"fields": "historyId"})["historyId"]
+            except Reconnect:
+                raise HTTPException(409, "Reconnect Gmail before activating drafts.") from None
+        else:
+            owner.cursor = owner.since = now() + 1
         owner.window_end, owner.next_page = 0, ""
         owner.active, owner.error = True, ""
         audit(db, owner, "Authorized automatic unsent drafts for new arrivals")
@@ -129,14 +138,15 @@ def pause(owner: Account = Depends(account), db: Session = Depends(database)):
 
 
 @router.post("/disconnect")
-def disconnect(owner: Account = Depends(account), db: Session = Depends(database)):
+def disconnect(owner: Account = Depends(account), db: Session = Depends(database), cfg: Settings = Depends(settings)):
+    revoked = revoke_grant(owner, cfg)
     stop(owner, db)
     owner.token_cache, owner.error = "", ""
     for session in db.scalars(select(Login).where(Login.workspace_id == owner.workspace_id)):
         session.flow = ""
-    audit(db, owner, "Disconnected Outlook and removed saved authorization")
+    audit(db, owner, "Disconnected mailbox and removed saved authorization")
     db.commit()
-    return {"connected": False}
+    return {"connected": False, "grant_revoked": revoked}
 
 
 @router.post("/jobs/{job_id}/review")
@@ -147,7 +157,7 @@ def mark_reviewed(job_id: UUID, owner: Account = Depends(account), db: Session =
     if job.state not in {"uncertain", "held"}:
         raise HTTPException(409, "This item does not need review.")
     audit(db, owner, "Owner checked a " + job.state + " item in Outlook")
-    job.state, job.reason = "reviewed", "Checked in Outlook by the workspace owner."
+    job.state, job.reason = "reviewed", "Checked in the mailbox by the workspace owner."
     db.commit()
     return {"reviewed": True}
 
@@ -162,6 +172,7 @@ def remove_workspace(data: Confirmation, owner: Account = Depends(account), db: 
         subs = api.subscriptions.list({"customer": owner.stripe_customer, "status": "all"})
         if any(sub.status not in {"canceled", "incomplete_expired"} for sub in subs.auto_paging_iter()):
             raise HTTPException(409, "End your subscription in the billing portal before deleting the workspace.")
+    revoke_grant(owner, cfg)
     svc = identity(cfg)
     try:
         svc.admin_delete_user(UserPoolId=cfg.cognito_pool, Username=owner.username)

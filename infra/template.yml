@@ -148,7 +148,7 @@ Resources:
     Properties: {LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-Web', RetentionInDays: 14}
   Web:
     Type: AWS::Lambda::Function
-    DependsOn: [WebLogs, InternetAccess, AssociationA, AssociationB, PublicRoute]
+    DependsOn: [Schema, WebLogs, InternetAccess, AssociationA, AssociationB, PublicRoute]
     Properties:
       FunctionName: !Sub '${AWS::StackName}-Web'
       Role: !GetAtt WebRole.Arn
@@ -189,7 +189,7 @@ Resources:
     Properties: {LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-Worker', RetentionInDays: 14}
   Worker:
     Type: AWS::Lambda::Function
-    DependsOn: [WorkerLogs, InternetAccess, AssociationA, AssociationB, PublicRoute]
+    DependsOn: [Schema, WorkerLogs, InternetAccess, AssociationA, AssociationB, PublicRoute]
     Properties:
       FunctionName: !Sub '${AWS::StackName}-Worker'
       Role: !GetAtt WorkerRole.Arn

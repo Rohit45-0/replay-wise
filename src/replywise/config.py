@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     region: str = "us-east-1"
     cognito_client: str = ""
     cognito_pool: str = ""
+    google_client_id: str = ""
+    google_client_secret: str = ""
     microsoft_id: str = ""
     microsoft_secret: str = ""
     vault_key: str = ""

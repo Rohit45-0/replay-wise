@@ -57,13 +57,13 @@ function entry(title, description) {
   name.textContent = title; hint.textContent = description; box.append(name,hint);
   return box;
 }
-const statusNames = {held:"Needs review",uncertain:"Check Outlook Drafts",drafted:"Draft ready",skipped:"Skipped",queued:"Queued",reviewed:"Reviewed"};
+const statusNames = {held:"Needs review",uncertain:"Check your Drafts",drafted:"Draft ready",skipped:"Skipped",queued:"Queued",reviewed:"Reviewed"};
 function renderJobs() {
   const filter = el("filter").value;
   const jobs = workspace.jobs.filter(j => filter === "all" || (filter === "review" ? ["held","uncertain"].includes(j.state) : filter === j.state));
   el("jobs").replaceChildren(...jobs.map(j => {
     const box = entry(j.subject, (statusNames[j.state] || j.state) + " · " + j.reason + (j.sources.length ? " Sources: " + j.sources.join(", ") : ""));
-    if (["held","uncertain"].includes(j.state)) box.append(button("Mark as checked in Outlook", () => action(async () => {
+    if (["held","uncertain"].includes(j.state)) box.append(button("Mark as checked in mailbox", () => action(async () => {
       await api("/api/workspace/jobs/" + j.id + "/review", "POST"); await load();
     })));
     return box;
@@ -81,9 +81,14 @@ async function load() {
   const w = workspace, p = w.preferences;
   el("auth").hidden = true; el("dashboard").hidden = false; el("logout").hidden = false;
   el("email-display").textContent = w.email;
-  el("mailbox").textContent = w.connected ? w.mailbox : "Connect your Microsoft 365 work mailbox to start.";
+  el("mailbox").textContent = w.connected ? w.mailbox : w.mailbox ? "Reconnect " + w.mailbox + " to continue." : "Choose your Gmail or Microsoft 365 work mailbox.";
   el("monitor-status").textContent = w.error || (w.active ? "Monitoring new Inbox mail" : "Automatic drafts are paused");
   el("connect").textContent = w.connected ? "Reconnect Outlook" : "Connect Outlook";
+  el("connect").hidden = w.provider === "gmail";
+  el("connect-gmail").hidden = w.provider === "outlook";
+  el("connect-gmail").disabled = !w.gmail_configured;
+  el("connect-gmail").textContent = w.provider === "gmail" ? "Reconnect Gmail" : "Connect Gmail";
+  el("gmail-setup").hidden = w.gmail_configured || w.provider === "outlook";
   el("activation").hidden = !w.connected; el("activation").textContent = w.active ? "Pause drafting" : "Activate drafts";
   el("tone").value = p.tone; el("signature").value = p.signature; el("limit").value = p.daily_limit;
   el("exclusions").value = p.excluded_senders.join("\n"); el("start-hour").value = p.start_hour; el("end-hour").value = p.end_hour;
@@ -111,18 +116,25 @@ el("new-source").onsubmit = e => {e.preventDefault(); action(async()=>{
   await api("/api/workspace/sources","POST",{title:el("source-title").value,recipient:el("recipient").value,text:el("source-text").value});
   e.target.reset(); await load(); notice("Source approved.");
 });};
-for (const [id,path] of [["connect","/api/outlook/connect"],["checkout","/api/billing/checkout"],["portal","/api/billing/portal"]])
+for (const [id,path] of [["connect","/api/outlook/connect"],["connect-gmail","/api/gmail/connect"],["checkout","/api/billing/checkout"],["portal","/api/billing/portal"]])
   el(id).onclick=()=>action(async()=>{location.assign((await api(path,"POST")).url);});
 for (const id of ["activation","disconnect"]) el(id).onclick=()=>action(async()=>{
   const route = id === "activation" ? (workspace.active ? "pause" : "activate") : "disconnect";
-  await api("/api/workspace/" + route,"POST"); await load();
+  const result = await api("/api/workspace/" + route,"POST"); await load();
+  if (result.grant_revoked === false) notice("Disconnected locally. Remove Replywise in your Google Account connections to finish revoking access.");
 });
 el("logout").onclick=()=>action(async()=>{await api("/api/auth/logout","POST"); location.replace("/app");});
 el("delete").onclick=()=>action(async()=>{await api("/api/workspace","DELETE",{confirmation:el("confirm-delete").value}); location.replace("/");});
 const params = new URLSearchParams(location.search);
 tab("overview");
 load().then(()=>{
-  if (params.has("connection")) notice(params.get("connection")==="ready" ? "Outlook connected. Activate when ready." : "Connection was not completed. Your organization may require administrator approval.");
+  const outcomes = {
+    ready: "Mailbox connected. Activate when ready.",
+    denied: "Connection canceled. You can try again.",
+    permissions: "Grant the requested Gmail permissions to enable background drafting.",
+    conflict: "Reconnect the original mailbox for this workspace."
+  };
+  if (params.has("connection")) notice(outcomes[params.get("connection")] || "Connection could not be completed. Start again from your workspace.");
   if (params.has("billing")) notice("Checkout returned. Refresh after your payment is confirmed.");
 }).catch(e=>{
   showAuth(params.get("view")==="signup" ? "signup" : "signin");
