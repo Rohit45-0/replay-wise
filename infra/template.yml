@@ -84,7 +84,7 @@ Resources:
       PubliclyAccessible: false
       MultiAZ: !If [Production, true, false]
       DeletionProtection: !If [Production, true, false]
-      BackupRetentionPeriod: !If [Production, 14, 7]
+      BackupRetentionPeriod: !If [Production, 14, 1]
       VPCSecurityGroups: [!Ref DatabaseGroup]
       DBSubnetGroupName: !Ref DatabaseSubnets
   DbLogin:
@@ -97,18 +97,18 @@ Resources:
         ExcludePunctuation: true
   Vault:
     Type: AWS::SecretsManager::Secret
-    DeletionPolicy: Retain
+    DeletionPolicy: RetainExceptOnCreate
     UpdateReplacePolicy: Retain
     Properties:
       GenerateSecretString: {PasswordLength: 64, ExcludePunctuation: true}
   Providers:
     Type: AWS::SecretsManager::Secret
-    DeletionPolicy: Retain
+    DeletionPolicy: RetainExceptOnCreate
     UpdateReplacePolicy: Retain
     Properties: {Description: Replywise Microsoft and Stripe settings as JSON, SecretString: '{}'}
   Customers:
     Type: AWS::Cognito::UserPool
-    DeletionPolicy: Retain
+    DeletionPolicy: RetainExceptOnCreate
     UpdateReplacePolicy: Retain
     Properties:
       UsernameAttributes: [email]

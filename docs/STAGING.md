@@ -27,7 +27,7 @@ python3 infra/deploy.py apply --account EXPECTED_ACCOUNT --region us-east-1 --ch
 python3 infra/deploy.py status --account EXPECTED_ACCOUNT --region us-east-1
 ```
 
-Confirm the SNS subscription sent to the operator. Stack outputs give the website URL, Cognito pool/app client and provider secret ARN. Check `/health`, `/`, `/app` and the worker heartbeat. Stage and production use different stack names, secrets, user pools and databases. Production uses Multi-AZ RDS, deletion protection and 14 days of backups; staging uses seven days. The example has one NAT gateway. Review availability targets, regional model availability and capacity before inviting paying users.
+Confirm the SNS subscription sent to the operator. Stack outputs give the website URL, Cognito pool/app client and provider secret ARN. Check `/health`, `/`, `/app` and the worker heartbeat. Stage and production use different stack names, secrets, user pools and databases. Production uses Multi-AZ RDS, deletion protection and 14 days of backups. Staging retains one day of automated backups. The example has one NAT gateway. Review availability targets, regional model availability and capacity before inviting paying users.
 
 ## Configure the providers
 
