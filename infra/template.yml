@@ -156,7 +156,7 @@ Resources:
       Handler: replywise.cloud.api
       MemorySize: 768
       Timeout: 28
-      ReservedConcurrentExecutions: 8
+      ReservedConcurrentExecutions: !If [Production, 8, !Ref 'AWS::NoValue']
       Code: {S3Bucket: !Ref ArtifactBucket, S3Key: !Ref ArtifactKey}
       VpcConfig: {SubnetIds: [!Ref PrivateA, !Ref PrivateB], SecurityGroupIds: [!Ref ApplicationGroup]}
       Environment:
@@ -197,7 +197,7 @@ Resources:
       Handler: replywise.cloud.poll
       MemorySize: 768
       Timeout: 180
-      ReservedConcurrentExecutions: 1
+      ReservedConcurrentExecutions: !If [Production, 1, !Ref 'AWS::NoValue']
       Code: {S3Bucket: !Ref ArtifactBucket, S3Key: !Ref ArtifactKey}
       VpcConfig: {SubnetIds: [!Ref PrivateA, !Ref PrivateB], SecurityGroupIds: [!Ref ApplicationGroup]}
       Environment:
@@ -237,7 +237,7 @@ Resources:
       Handler: replywise.cloud.schema
       MemorySize: 768
       Timeout: 180
-      ReservedConcurrentExecutions: 1
+      ReservedConcurrentExecutions: !If [Production, 1, !Ref 'AWS::NoValue']
       Code: {S3Bucket: !Ref ArtifactBucket, S3Key: !Ref ArtifactKey}
       VpcConfig: {SubnetIds: [!Ref PrivateA, !Ref PrivateB], SecurityGroupIds: [!Ref ApplicationGroup]}
       Environment:
