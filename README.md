@@ -1,60 +1,29 @@
-# Replywise backend
+# Replywise
 
-Replywise prepares **unsent** email-reply drafts for customers who connect a mailbox. They review and send every email themselves.
+Replywise is a Gmail and Outlook drafting assistant. The website has an interactive sample inbox. Customers sign up, verify their email, connect a Gmail or Microsoft 365 work mailbox and explicitly enable unsent reply drafts. The workspace shows drafts, held items, usage settings, approved sources, account controls and billing.
 
-This repository is a new commercial-product codebase. It is independent of the earlier client deployment: it contains no client code, Microsoft credentials, mailbox tokens, runtime database, documents, or message data.
+The site offers two paths: Personal runs the one-mailbox pilot; Enterprise accepts team inquiries while multi-user administration is built. Personal Gmail users can optionally connect the same Google account's Calendar to suggest open times in meeting drafts, check availability and prepare an event. Creating an event and inviting a guest requires a separate approval for each proposal.
 
-## Current scope
+## Local preview
 
-The initial backend establishes a small, testable foundation for the product:
-
-- FastAPI service with health and version endpoints.
-- Multi-workspace data model for a future customer account, mailbox connection, and reply preferences.
-- Development-only onboarding API used to exercise the model before the website and account authentication are built.
-- Docker and PostgreSQL-ready configuration for a future AWS deployment.
-
-It deliberately does **not** contact Microsoft, Google, an AI model, a payment provider, or a real mailbox. OAuth, authentication, billing, encrypted token storage, background processing, and mailbox provider adapters are the next planned stages.
-
-The onboarding routes are disabled when `REPLYWISE_ENV` is not `development` or `test`; they are not a substitute for customer authentication.
-
-## Safety boundary
-
-Replywise will create drafts only. Automatic email sending is out of scope. A mailbox connection must remain inactive until OAuth consent succeeds and the owner explicitly enables monitoring. Sensitive or unclear messages will be held for review in the later processing service.
-
-## Run locally
-
-Requires Python 3.12+.
+From this repository in PowerShell with Python 3.12:
 
 ```powershell
 py -3.12 -m venv .venv
-.\\.venv\\Scripts\\Activate.ps1
-pip install -r requirements.txt
-pip install -e .
-Copy-Item .env.example .env
-uvicorn replywise.main:app --reload
+.\.venv\Scripts\python -m pip install -r requirements.txt
+$env:REPLYWISE_ENVIRONMENT = 'development'
+.\.venv\Scripts\python -m uvicorn --app-dir src replywise.main:app --host 127.0.0.1 --port 8000
 ```
 
-Open `http://127.0.0.1:8000/docs` for the development API documentation.
-
-Run tests:
+Visit http://127.0.0.1:8000 for the interactive fictional demo or /app for the workspace. Customer sign-in requires a Cognito app client. Google and Microsoft consent, Bedrock and Stripe require their own configuration. Store provider secrets in the environment outside the source directory during local integration work. Use fictional content for tests.
 
 ```powershell
-pytest
+.\.venv\Scripts\python -m pytest
 ```
 
-## Repository layout
+The suite exercises the HTTP routes, database migrations, tenant isolation, session handling, mailbox consent state, billing signatures, policy decisions and durable write attempts. External services in these tests are doubles. CI additionally runs the pilot tests against PostgreSQL.
 
-```text
-src/replywise/       Application package
-tests/               API and persistence tests
-docs/                Product and architecture decisions
-Dockerfile           Production container image
-docker-compose.yml   Local API + PostgreSQL environment
-```
+## Staging
 
-## Configuration and secrets
-
-Use environment variables or a managed secret store. Never commit `.env`, OAuth client secrets, access/refresh tokens, payment keys, model keys, customer documents, or message content. The database URL in `.env.example` is local-only and contains no credential.
-
-See [architecture](docs/ARCHITECTURE.md) and [product decisions](docs/PRODUCT_DECISIONS.md).
+The AWS release uses API Gateway, Lambda, Cognito, RDS PostgreSQL and an EventBridge schedule. Start with the [staging runbook](docs/STAGING.md). The [architecture](docs/ARCHITECTURE.md) and [product decisions](docs/PRODUCT_DECISIONS.md) cover data flow, operator controls and launch scope.
 

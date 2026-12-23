@@ -1,0 +1,371 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Replywise pilot API, scheduled worker, encrypted database and customer identity
+Parameters:
+  ArtifactBucket: {Type: String}
+  ArtifactKey: {Type: String}
+  Environment: {Type: String, AllowedValues: [staging, production], Default: staging}
+  ModelId: {Type: String, Default: amazon.nova-pro-v1:0}
+  AlertEmail: {Type: String}
+  DomainName: {Type: String, Default: ''}
+  CertificateArn: {Type: String}
+  HostedZoneId: {Type: String, Default: ''}
+Conditions:
+  Production: !Equals [!Ref Environment, production]
+  CustomDomain: !Not [!Equals [!Ref DomainName, '']]
+Resources:
+  Network:
+    Type: AWS::EC2::VPC
+    Properties: {CidrBlock: 10.83.0.0/16, EnableDnsSupport: true, EnableDnsHostnames: true}
+  Gateway: {Type: 'AWS::EC2::InternetGateway'}
+  GatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties: {VpcId: !Ref Network, InternetGatewayId: !Ref Gateway}
+  PublicSubnet:
+    Type: AWS::EC2::Subnet
+    Properties: {VpcId: !Ref Network, CidrBlock: 10.83.1.0/24, AvailabilityZone: !Select [0, !GetAZs '']}
+  PrivateA:
+    Type: AWS::EC2::Subnet
+    Properties: {VpcId: !Ref Network, CidrBlock: 10.83.2.0/24, AvailabilityZone: !Select [0, !GetAZs '']}
+  PrivateB:
+    Type: AWS::EC2::Subnet
+    Properties: {VpcId: !Ref Network, CidrBlock: 10.83.3.0/24, AvailabilityZone: !Select [1, !GetAZs '']}
+  ElasticIp:
+    Type: AWS::EC2::EIP
+    DependsOn: GatewayAttachment
+    Properties: {Domain: vpc}
+  Nat:
+    Type: AWS::EC2::NatGateway
+    Properties: {SubnetId: !Ref PublicSubnet, AllocationId: !GetAtt ElasticIp.AllocationId}
+  PublicRoutes:
+    Type: AWS::EC2::RouteTable
+    Properties: {VpcId: !Ref Network}
+  PublicRoute:
+    Type: AWS::EC2::Route
+    DependsOn: GatewayAttachment
+    Properties: {RouteTableId: !Ref PublicRoutes, DestinationCidrBlock: 0.0.0.0/0, GatewayId: !Ref Gateway}
+  PublicAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: {SubnetId: !Ref PublicSubnet, RouteTableId: !Ref PublicRoutes}
+  AppRoutes:
+    Type: AWS::EC2::RouteTable
+    Properties: {VpcId: !Ref Network}
+  InternetAccess:
+    Type: AWS::EC2::Route
+    Properties: {RouteTableId: !Ref AppRoutes, DestinationCidrBlock: 0.0.0.0/0, NatGatewayId: !Ref Nat}
+  AssociationA:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: {SubnetId: !Ref PrivateA, RouteTableId: !Ref AppRoutes}
+  AssociationB:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: {SubnetId: !Ref PrivateB, RouteTableId: !Ref AppRoutes}
+  ApplicationGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties: {GroupDescription: Replywise functions, VpcId: !Ref Network}
+  DatabaseGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: PostgreSQL from Replywise functions
+      VpcId: !Ref Network
+      SecurityGroupIngress: [{IpProtocol: tcp, FromPort: 5432, ToPort: 5432, SourceSecurityGroupId: !Ref ApplicationGroup}]
+  DatabaseSubnets:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties: {DBSubnetGroupDescription: Replywise private subnets, SubnetIds: [!Ref PrivateA, !Ref PrivateB]}
+  Database:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Snapshot
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      Engine: postgres
+      DBName: replywise
+      DBInstanceClass: db.t4g.micro
+      AllocatedStorage: '20'
+      StorageType: gp3
+      StorageEncrypted: true
+      MasterUsername: rw_migrations
+      ManageMasterUserPassword: true
+      PubliclyAccessible: false
+      MultiAZ: !If [Production, true, false]
+      DeletionProtection: !If [Production, true, false]
+      BackupRetentionPeriod: !If [Production, 14, 1]
+      VPCSecurityGroups: [!Ref DatabaseGroup]
+      DBSubnetGroupName: !Ref DatabaseSubnets
+  DbLogin:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      GenerateSecretString:
+        SecretStringTemplate: '{"username":"replywise_app"}'
+        GenerateStringKey: password
+        PasswordLength: 40
+        ExcludePunctuation: true
+  Vault:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      GenerateSecretString: {PasswordLength: 64, ExcludePunctuation: true}
+  Providers:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties: {Description: Replywise Microsoft and Stripe settings as JSON, SecretString: '{}'}
+  Customers:
+    Type: AWS::Cognito::UserPool
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      UsernameAttributes: [email]
+      UsernameConfiguration: {CaseSensitive: false}
+      AutoVerifiedAttributes: [email]
+      AccountRecoverySetting: {RecoveryMechanisms: [{Name: verified_email, Priority: 1}]}
+      Policies: {PasswordPolicy: {MinimumLength: 12, RequireLowercase: true, RequireUppercase: true, RequireNumbers: true, RequireSymbols: true}}
+  WebClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref Customers
+      GenerateSecret: false
+      PreventUserExistenceErrors: ENABLED
+      ExplicitAuthFlows: [ALLOW_USER_PASSWORD_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+  Api:
+    Type: AWS::ApiGatewayV2::Api
+    Properties: {Name: !Sub '${AWS::StackName}-web', ProtocolType: HTTP}
+  Alerts:
+    Type: AWS::SNS::Topic
+    Properties: {Subscription: [{Protocol: email, Endpoint: !Ref AlertEmail}]}
+  WebRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{Effect: Allow, Principal: {Service: lambda.amazonaws.com}, Action: 'sts:AssumeRole'}]
+      ManagedPolicyArns: [!Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole']
+      Policies:
+        - PolicyName: replywise-runtime
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - {Effect: Allow, Action: 'secretsmanager:GetSecretValue', Resource: [!Ref DbLogin, !Ref Vault, !Ref Providers]}
+              - {Effect: Allow, Action: 'cognito-idp:AdminDeleteUser', Resource: !GetAtt Customers.Arn}
+              - {Effect: Allow, Action: 'sns:Publish', Resource: !Ref Alerts}
+  WebLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-Web', RetentionInDays: 14}
+  Web:
+    Type: AWS::Lambda::Function
+    DependsOn: [Schema, WebLogs, InternetAccess, AssociationA, AssociationB, PublicRoute]
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-Web'
+      Role: !GetAtt WebRole.Arn
+      Runtime: python3.12
+      Handler: replywise.cloud.api
+      MemorySize: 768
+      Timeout: 28
+      ReservedConcurrentExecutions: !If [Production, 8, !Ref 'AWS::NoValue']
+      Code: {S3Bucket: !Ref ArtifactBucket, S3Key: !Ref ArtifactKey}
+      VpcConfig: {SubnetIds: [!Ref PrivateA, !Ref PrivateB], SecurityGroupIds: [!Ref ApplicationGroup]}
+      Environment:
+        Variables:
+          DB_HOST: !GetAtt Database.Endpoint.Address
+          DB_SECRET: !Ref DbLogin
+          VAULT_SECRET: !Ref Vault
+          REPLYWISE_ENVIRONMENT: !Ref Environment
+          PROVIDER_SECRET: !Ref Providers
+          REPLYWISE_COGNITO_POOL: !Ref Customers
+          REPLYWISE_COGNITO_CLIENT: !Ref WebClient
+          REPLYWISE_MODEL: !Ref ModelId
+          REPLYWISE_ENTERPRISE_TOPIC: !Ref Alerts
+          REPLYWISE_PUBLIC_URL: !If [CustomDomain, !Sub 'https://${DomainName}', !GetAtt Api.ApiEndpoint]
+  WorkerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{Effect: Allow, Principal: {Service: lambda.amazonaws.com}, Action: 'sts:AssumeRole'}]
+      ManagedPolicyArns: [!Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole']
+      Policies:
+        - PolicyName: replywise-runtime
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - {Effect: Allow, Action: 'secretsmanager:GetSecretValue', Resource: [!Ref DbLogin, !Ref Vault, !Ref Providers]}
+              - {Effect: Allow, Action: 'bedrock:InvokeModel', Resource: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/${ModelId}'}
+  WorkerLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-Worker', RetentionInDays: 14}
+  Worker:
+    Type: AWS::Lambda::Function
+    DependsOn: [Schema, WorkerLogs, InternetAccess, AssociationA, AssociationB, PublicRoute]
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-Worker'
+      Role: !GetAtt WorkerRole.Arn
+      Runtime: python3.12
+      Handler: replywise.cloud.poll
+      MemorySize: 768
+      Timeout: 180
+      ReservedConcurrentExecutions: !If [Production, 1, !Ref 'AWS::NoValue']
+      Code: {S3Bucket: !Ref ArtifactBucket, S3Key: !Ref ArtifactKey}
+      VpcConfig: {SubnetIds: [!Ref PrivateA, !Ref PrivateB], SecurityGroupIds: [!Ref ApplicationGroup]}
+      Environment:
+        Variables:
+          DB_HOST: !GetAtt Database.Endpoint.Address
+          DB_SECRET: !Ref DbLogin
+          VAULT_SECRET: !Ref Vault
+          REPLYWISE_ENVIRONMENT: !Ref Environment
+          PROVIDER_SECRET: !Ref Providers
+          REPLYWISE_COGNITO_POOL: !Ref Customers
+          REPLYWISE_COGNITO_CLIENT: !Ref WebClient
+          REPLYWISE_MODEL: !Ref ModelId
+          REPLYWISE_PUBLIC_URL: !If [CustomDomain, !Sub 'https://${DomainName}', !GetAtt Api.ApiEndpoint]
+  MigrateRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{Effect: Allow, Principal: {Service: lambda.amazonaws.com}, Action: 'sts:AssumeRole'}]
+      ManagedPolicyArns: [!Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole']
+      Policies:
+        - PolicyName: replywise-runtime
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - {Effect: Allow, Action: 'secretsmanager:GetSecretValue', Resource: [!GetAtt Database.MasterUserSecret.SecretArn, !Ref DbLogin, !Ref Vault]}
+  MigrateLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-Migrate', RetentionInDays: 14}
+  Migrate:
+    Type: AWS::Lambda::Function
+    DependsOn: [MigrateLogs, InternetAccess, AssociationA, AssociationB, PublicRoute]
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-Migrate'
+      Role: !GetAtt MigrateRole.Arn
+      Runtime: python3.12
+      Handler: replywise.cloud.schema
+      MemorySize: 768
+      Timeout: 180
+      ReservedConcurrentExecutions: !If [Production, 1, !Ref 'AWS::NoValue']
+      Code: {S3Bucket: !Ref ArtifactBucket, S3Key: !Ref ArtifactKey}
+      VpcConfig: {SubnetIds: [!Ref PrivateA, !Ref PrivateB], SecurityGroupIds: [!Ref ApplicationGroup]}
+      Environment:
+        Variables:
+          DB_HOST: !GetAtt Database.Endpoint.Address
+          DB_SECRET: !GetAtt Database.MasterUserSecret.SecretArn
+          VAULT_SECRET: !Ref Vault
+          REPLYWISE_ENVIRONMENT: !Ref Environment
+          APP_DB_SECRET: !Ref DbLogin
+  Schema:
+    Type: Custom::ReplywiseSchema
+    Properties: {ServiceToken: !GetAtt Migrate.Arn, Revision: !Ref ArtifactKey, ServiceTimeout: 240}
+  Integration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties: {ApiId: !Ref Api, IntegrationType: AWS_PROXY, IntegrationUri: !GetAtt Web.Arn, PayloadFormatVersion: '2.0'}
+  Route:
+    Type: AWS::ApiGatewayV2::Route
+    DependsOn: Schema
+    Properties: {ApiId: !Ref Api, RouteKey: '$default', Target: !Sub 'integrations/${Integration}'}
+  Stage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties: {ApiId: !Ref Api, StageName: '$default', AutoDeploy: true, DefaultRouteSettings: {ThrottlingBurstLimit: 40, ThrottlingRateLimit: 20}}
+  Domain:
+    Type: AWS::ApiGatewayV2::DomainName
+    Condition: CustomDomain
+    Properties:
+      DomainName: !Ref DomainName
+      DomainNameConfigurations: [{CertificateArn: !Ref CertificateArn, EndpointType: REGIONAL, SecurityPolicy: TLS_1_2}]
+  DomainMapping:
+    Type: AWS::ApiGatewayV2::ApiMapping
+    Condition: CustomDomain
+    Properties: {ApiId: !Ref Api, DomainName: !Ref Domain, Stage: !Ref Stage}
+  DomainAlias:
+    Type: AWS::Route53::RecordSet
+    Condition: CustomDomain
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Ref DomainName
+      Type: A
+      AliasTarget: {DNSName: !GetAtt Domain.RegionalDomainName, HostedZoneId: !GetAtt Domain.RegionalHostedZoneId}
+  WwwDomain:
+    Type: AWS::ApiGatewayV2::DomainName
+    Condition: CustomDomain
+    Properties:
+      DomainName: !Sub 'www.${DomainName}'
+      DomainNameConfigurations: [{CertificateArn: !Ref CertificateArn, EndpointType: REGIONAL, SecurityPolicy: TLS_1_2}]
+  WwwMapping:
+    Type: AWS::ApiGatewayV2::ApiMapping
+    Condition: CustomDomain
+    Properties: {ApiId: !Ref Api, DomainName: !Ref WwwDomain, Stage: !Ref Stage}
+  WwwAlias:
+    Type: AWS::Route53::RecordSet
+    Condition: CustomDomain
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Sub 'www.${DomainName}'
+      Type: A
+      AliasTarget: {DNSName: !GetAtt WwwDomain.RegionalDomainName, HostedZoneId: !GetAtt WwwDomain.RegionalHostedZoneId}
+  AllowWeb:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref Web
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*'
+  Schedule:
+    Type: AWS::Events::Rule
+    DependsOn: Schema
+    Properties: {ScheduleExpression: 'rate(1 minute)', State: ENABLED, Targets: [{Arn: !GetAtt Worker.Arn, Id: Poll, RetryPolicy: {MaximumRetryAttempts: 0}}]}
+  AllowWorker:
+    Type: AWS::Lambda::Permission
+    Properties: {Action: lambda:InvokeFunction, FunctionName: !Ref Worker, Principal: events.amazonaws.com, SourceArn: !GetAtt Schedule.Arn}
+  ProcessingMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref WorkerLogs
+      FilterPattern: '"Mailbox processing needs attention"'
+      MetricTransformations: [{MetricNamespace: !Ref 'AWS::StackName', MetricName: MailboxErrors, MetricValue: '1'}]
+  ProcessingAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties: {Namespace: !Ref 'AWS::StackName', MetricName: MailboxErrors, Statistic: Sum, Period: 300, EvaluationPeriods: 1, Threshold: 1, ComparisonOperator: GreaterThanOrEqualToThreshold, TreatMissingData: notBreaching, AlarmActions: [!Ref Alerts]}
+  WebAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{Name: FunctionName, Value: !Ref Web}]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Alerts]
+  WorkerAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{Name: FunctionName, Value: !Ref Worker}]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Alerts]
+  WorkerHeartbeat:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Namespace: AWS/Lambda
+      MetricName: Invocations
+      Dimensions: [{Name: FunctionName, Value: !Ref Worker}]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!Ref Alerts]
+Outputs:
+  Website: {Value: !If [CustomDomain, !Sub 'https://${DomainName}', !GetAtt Api.ApiEndpoint]}
+  GeneratedWebsite: {Value: !GetAtt Api.ApiEndpoint}
+  ProviderSettings: {Value: !Ref Providers}
+  DatabaseInstance: {Value: !Ref Database}
+  Pool: {Value: !Ref Customers}
+  AppClient: {Value: !Ref WebClient}

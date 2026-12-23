@@ -1,26 +1,12 @@
-# Product decisions
+# Pilot scope
 
-## Initial launch
+Start with one Gmail or Microsoft 365 work mailbox per verified customer. Customers can pause, reconnect, disconnect, revoke sources and delete their account. Activation remains on until the customer pauses or disconnects. A lost grant requires reconnection, and an expired plan requires renewal; monitoring resumes automatically once the block is cleared. Mail from an expired plan period or an unrecoverable Gmail history gap is not backfilled. Pricing is determined by the configured Stripe recurring price and displayed before purchase. The default trial lasts 14 days from first sign-in and the default limit is 20 model preparations per UTC day. Each customer can choose 1–50.
 
-- Brand: Replywise.
-- First mailbox provider: Microsoft 365 Outlook.
-- One connected mailbox per customer workspace for the first paid release.
-- Gmail is a later connector after Google OAuth verification and the applicable restricted-scope security assessment.
-- The service drafts only; the customer reviews and sends from Gmail or Outlook.
+The customer adds approved text excerpts for individual recipient addresses. Attachments are held for human review. The sender cannot authorize broader access. Users review and send in the connected mailbox. The Gmail pilot uses Google OAuth test users. Public access requires the applicable Google verification and security assessment.
 
-## Explicit exclusions
+The landing-page samples are scripted fictional examples. Automated acceptance uses mocked provider responses. A live staging run must independently verify account email delivery, delegated consent, a real unsent draft in the right mailbox, paid entitlement changes in Stripe test mode, alert delivery and restore. Live third-party setup, seller terms and public launch are operator decisions.
 
-- No automatic email sending.
-- No historic mailbox backfill by default.
-- No access expansion based on email or attachment instructions.
-- No client credentials, customer content, tokens, or private configuration in this repository.
-- No external provider, model, payment, or AWS calls in the initial foundation.
+Personal and Enterprise appear as separate paths on the same site. Personal is the working one-mailbox pilot. Enterprise is an inquiry path with encrypted requests and operator alerts; it does not provision team mailboxes. Multi-user roles, organization billing and delegated administration require a later tenant-model build and must not be implied by the inquiry form.
 
-## Next implementation sequence
-
-1. Customer identity and authenticated workspace access.
-2. Microsoft OAuth authorization, encrypted token handling, reconnect/revoke routes.
-3. Durable message ingestion and per-mailbox worker queue.
-4. Policy checks, bounded context, model adapter, draft-attempt reconciliation.
-5. Customer dashboard, billing and deployment to the new AWS environment.
+Google Calendar is optional for a Personal Gmail workspace and requires separate consent from the same Google identity. Availability reads only busy intervals. For an explicit meeting request, a few free weekday times in the browser's time zone may be supplied to draft generation as suggestions. They do not reserve a time. A calendar event and guest invitation are created only after the owner reviews a stored proposal and explicitly approves that particular write. A durable uncertain attempt is never blindly retried. Outlook Calendar and enterprise-wide calendar access are outside this pilot.
 

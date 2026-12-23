@@ -1,0 +1,12 @@
+fastapi>=0.128,<1
+sqlalchemy>=2.0.45,<2.1
+pydantic-settings>=2.12,<3
+email-validator>=2.3,<3
+psycopg[binary]>=3.3.2,<4
+httpx>=0.28.1,<0.29
+boto3>=1.40,<2
+msal>=1.34,<2
+cryptography>=46
+stripe>=12,<16
+alembic>=1.16,<2
+mangum>=0.19,<1
