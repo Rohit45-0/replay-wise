@@ -145,6 +145,7 @@ Resources:
             Statement:
               - {Effect: Allow, Action: 'secretsmanager:GetSecretValue', Resource: [!Ref DbLogin, !Ref Vault, !Ref Providers]}
               - {Effect: Allow, Action: 'cognito-idp:AdminDeleteUser', Resource: !GetAtt Customers.Arn}
+              - {Effect: Allow, Action: 'sns:Publish', Resource: !Ref Alerts}
   WebLogs:
     Type: AWS::Logs::LogGroup
     Properties: {LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-Web', RetentionInDays: 14}
@@ -171,6 +172,7 @@ Resources:
           REPLYWISE_COGNITO_POOL: !Ref Customers
           REPLYWISE_COGNITO_CLIENT: !Ref WebClient
           REPLYWISE_MODEL: !Ref ModelId
+          REPLYWISE_ENTERPRISE_TOPIC: !Ref Alerts
           REPLYWISE_PUBLIC_URL: !If [CustomDomain, !Sub 'https://${DomainName}', !GetAtt Api.ApiEndpoint]
   WorkerRole:
     Type: AWS::IAM::Role

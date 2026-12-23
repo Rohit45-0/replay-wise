@@ -6,3 +6,7 @@ The customer adds approved text excerpts for individual recipient addresses. Att
 
 The landing-page samples are scripted fictional examples. Automated acceptance uses mocked provider responses. A live staging run must independently verify account email delivery, delegated consent, a real unsent draft in the right mailbox, paid entitlement changes in Stripe test mode, alert delivery and restore. Live third-party setup, seller terms and public launch are operator decisions.
 
+Personal and Enterprise appear as separate paths on the same site. Personal is the working one-mailbox pilot. Enterprise is an inquiry path with encrypted requests and operator alerts; it does not provision team mailboxes. Multi-user roles, organization billing and delegated administration require a later tenant-model build and must not be implied by the inquiry form.
+
+Google Calendar is optional for a Personal Gmail workspace and requires separate consent from the same Google identity. Availability reads only busy intervals. For an explicit meeting request, a few free weekday times in the browser's time zone may be supplied to draft generation as suggestions. They do not reserve a time. A calendar event and guest invitation are created only after the owner reviews a stored proposal and explicitly approves that particular write. A durable uncertain attempt is never blindly retried. Outlook Calendar and enterprise-wide calendar access are outside this pilot.
+

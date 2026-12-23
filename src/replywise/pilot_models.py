@@ -25,6 +25,8 @@ class Account(Base):
     token_cache: Mapped[str] = mapped_column(Text, default="")
     active: Mapped[bool] = mapped_column(default=False)
     gmail_history_id: Mapped[str | None] = mapped_column(String(40))
+    calendar_token_cache: Mapped[str] = mapped_column(Text, default="")
+    calendar_timezone: Mapped[str] = mapped_column(String(80), default="UTC")
 
     @property
     def provider(self):
@@ -84,3 +86,20 @@ class Audit(Base):
     workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.workspace_id"), index=True)
     kind: Mapped[str] = mapped_column(String(120))
     at: Mapped[int] = mapped_column(BigInteger, default=now)
+
+
+class EnterpriseInquiry(Base):
+    __tablename__ = "enterprise_inquiries"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    email_digest: Mapped[str] = mapped_column(String(64), index=True)
+    details: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[int] = mapped_column(BigInteger, default=now)
+
+
+class CalendarProposal(Base):
+    __tablename__ = "calendar_proposals"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.workspace_id"), index=True)
+    details: Mapped[str] = mapped_column(Text)
+    state: Mapped[str] = mapped_column(String(24), default="pending")
+    created_at: Mapped[int] = mapped_column(BigInteger, default=now)

@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from . import billing, gmail_auth, identity, outlook, workspace
+from . import billing, calendar, enterprise, gmail_auth, identity, outlook, workspace
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -50,7 +50,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.database = database
     app.state.settings = runtime_settings
-    for module in (identity, outlook, gmail_auth, workspace, billing):
+    for module in (identity, outlook, gmail_auth, calendar, workspace, billing, enterprise):
         app.include_router(module.router)
     assets = Path(__file__).with_name("web")
     app.mount("/assets", StaticFiles(directory=assets), name="assets")

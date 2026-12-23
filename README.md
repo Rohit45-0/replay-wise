@@ -2,6 +2,8 @@
 
 Replywise is a Gmail and Outlook drafting assistant. The website has an interactive sample inbox. Customers sign up, verify their email, connect a Gmail or Microsoft 365 work mailbox and explicitly enable unsent reply drafts. The workspace shows drafts, held items, usage settings, approved sources, account controls and billing.
 
+The site offers two paths: Personal runs the one-mailbox pilot; Enterprise accepts team inquiries while multi-user administration is built. Personal Gmail users can optionally connect the same Google account's Calendar to suggest open times in meeting drafts, check availability and prepare an event. Creating an event and inviting a guest requires a separate approval for each proposal.
+
 ## Local preview
 
 From this repository in PowerShell with Python 3.12:

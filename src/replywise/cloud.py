@@ -23,7 +23,7 @@ def runtime():
                      host=os.environ["DB_HOST"], port=5432, database="replywise",
                      query={"sslmode":"verify-full", "sslrootcert":str(Path(__file__).with_name("rds.pem"))})
     providers = json.loads(read("PROVIDER_SECRET")) if "PROVIDER_SECRET" in os.environ else {}
-    allowed = {"google_client_id", "google_client_secret", "microsoft_id", "microsoft_secret", "stripe_key", "stripe_price", "stripe_webhook", "support_email"}
+    allowed = {"google_client_id", "google_client_secret", "calendar_enabled", "microsoft_id", "microsoft_secret", "stripe_key", "stripe_price", "stripe_webhook", "support_email"}
     return Settings(database_url=url.render_as_string(hide_password=False), region=os.environ["AWS_REGION"],
                     vault_key=base64.urlsafe_b64encode(hashlib.sha256(read("VAULT_SECRET").encode()).digest()).decode(),
                     **{k: v for k, v in providers.items() if k in allowed})

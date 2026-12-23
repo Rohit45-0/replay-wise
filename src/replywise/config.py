@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     cognito_pool: str = ""
     google_client_id: str = ""
     google_client_secret: str = ""
+    calendar_enabled: bool = False
     microsoft_id: str = ""
     microsoft_secret: str = ""
     vault_key: str = ""
@@ -32,6 +33,7 @@ class Settings(BaseSettings):
     stripe_price: str = ""
     stripe_webhook: str = ""
     support_email: str = ""
+    enterprise_topic: str = ""
     trial_days: int = 14
     allow_dev_routes: bool = False
 

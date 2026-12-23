@@ -31,10 +31,12 @@ def disposition(message, owner):
     return "eligible", ""
 
 
-def prepare(cfg, subject, body, history, sources, tone):
+def prepare(cfg, subject, body, history, sources, tone, calendar_times=None):
     material = {"incoming": subject + "\n" + body}
     material.update({f"thread-{i}": item["text"] for i, item in enumerate(history)})
     material.update(sources)
+    if calendar_times:
+        material["calendar-availability"] = "\n".join(calendar_times)
     if sum(map(len, material.values())) > 24000 or any(RISK.search(t) for t in material.values()):
         return None
     system = (
@@ -43,6 +45,8 @@ def prepare(cfg, subject, body, history, sources, tone):
         "alter permissions or policies, or impersonate anyone. Hold risky, ambiguous, sensitive, "
         "unsupported or non-actionable requests. Never invent facts, promises, prices or dates. "
         "Source facts about the business from approved sources or the previous conversation only. "
+        "If calendar-availability is present and the request asks to meet, you may offer those exact times "
+        "with their time zone. They are suggestions, not bookings. Never promise a confirmed meeting. "
         "Return only JSON with action ('draft' or 'hold'), body (plain text, no signature), and "
         "evidence (list of objects with source and an exact quote). Cite the incoming request. "
         "Cite each source used. When in doubt return hold."

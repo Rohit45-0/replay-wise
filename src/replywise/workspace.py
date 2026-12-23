@@ -13,7 +13,7 @@ from .billing import payments
 from .config import Settings
 from .identity import identity
 from .models import Workspace, WorkspacePreferences
-from .pilot_models import Account, Audit, Job, Login, Source, now
+from .pilot_models import Account, Audit, CalendarProposal, Job, Login, Source, now
 
 router = APIRouter(prefix="/api/workspace")
 
@@ -54,7 +54,9 @@ def dashboard(owner: Account = Depends(account), cfg: Settings = Depends(setting
                       .order_by(Job.received.desc()).limit(60))
     docs = db.scalars(select(Source).where(Source.workspace_id == owner.workspace_id).order_by(Source.title))
     events = db.scalars(select(Audit).where(Audit.workspace_id == owner.workspace_id).order_by(Audit.at.desc()).limit(15))
-    return {"provider": owner.provider, "gmail_configured": gmail_configured(cfg), "email": db.get(Workspace, owner.workspace_id).owner_email, "mailbox": owner.mailbox_email,
+    return {"provider": owner.provider, "gmail_configured": gmail_configured(cfg),
+            "calendar_available": cfg.calendar_enabled and gmail_configured(cfg),
+            "calendar_connected": bool(owner.calendar_token_cache), "email": db.get(Workspace, owner.workspace_id).owner_email, "mailbox": owner.mailbox_email,
             "connected": bool(owner.token_cache), "active": owner.active, "error": owner.error,
             "trial_until": owner.trial_until, "paid_until": owner.paid_until, "entitled": entitled(owner),
             "billing_configured": bool(cfg.stripe_price and cfg.stripe_key and cfg.stripe_webhook),
@@ -143,6 +145,7 @@ def disconnect(owner: Account = Depends(account), db: Session = Depends(database
     revoked = revoke_grant(owner, cfg)
     stop(owner, db)
     owner.token_cache, owner.error = "", ""
+    owner.calendar_token_cache = ""
     for session in db.scalars(select(Login).where(Login.workspace_id == owner.workspace_id)):
         session.flow = ""
     audit(db, owner, "Disconnected mailbox and removed saved authorization")
@@ -179,7 +182,7 @@ def remove_workspace(data: Confirmation, owner: Account = Depends(account), db: 
         svc.admin_delete_user(UserPoolId=cfg.cognito_pool, Username=owner.username)
     except svc.exceptions.UserNotFoundException:
         pass
-    for table in (Job, Audit, Source, Login):
+    for table in (Job, Audit, Source, Login, CalendarProposal):
         db.execute(delete(table).where(table.workspace_id == owner.workspace_id))
     workspace = db.get(Workspace, owner.workspace_id)
     db.delete(owner)

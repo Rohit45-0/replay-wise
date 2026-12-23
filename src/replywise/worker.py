@@ -2,18 +2,21 @@
 import logging
 import time
 from datetime import UTC, datetime
+from zoneinfo import ZoneInfoNotFoundError
 
 import httpx
-from sqlalchemy import func, select, update
+from fastapi import HTTPException
+from sqlalchemy import delete, func, select, update
 
 from .access import audit, entitled, seal, unseal
+from .calendar import draft_suggestions
 from .config import get_settings
 from .database import Database
 from .drafting import disposition, prepare
 from .gmail import HistoryExpired
 from .gmail_auth import gmail_for
 from .outlook import Reconnect, address, epoch, graph_for
-from .pilot_models import Account, Job, Source, now
+from .pilot_models import Account, EnterpriseInquiry, Job, Source, now
 from .workspace import preferences
 
 log = logging.getLogger("replywise.worker")
@@ -166,8 +169,13 @@ def process(database, wid, jid, cfg):
         documents = db.scalars(select(Source).where(Source.workspace_id == wid, Source.recipient == sender)).all()
         sources = {str(d.id): unseal(cfg, d.content) for d in documents}
         pref = preferences(db, owner)
+        try:
+            calendar_times = draft_suggestions(owner, cfg, message["subject"], message["body"]["content"])
+        except (HTTPException, ValueError, ZoneInfoNotFoundError):
+            calendar_times = []  # Mail drafting stays available if Calendar is unavailable.
         job.model_at = now()
-        generated = prepare(cfg, message["subject"], message["body"]["content"], history, sources, pref.reply_tone)
+        generated = prepare(cfg, message["subject"], message["body"]["content"], history, sources,
+                            pref.reply_tone, calendar_times)
         if generated is None:
             job.state, job.reason = "held", "Reply or supporting evidence needs review."
             return
@@ -186,6 +194,7 @@ def tick(database, cfg, seconds=40):
     deadline = time.monotonic() + seconds
     with database.session_factory.begin() as db:
         db.execute(update(Job).where(Job.received < now() - 30 * 86400, Job.title != "").values(title="", source_ids=""))
+        db.execute(delete(EnterpriseInquiry).where(EnterpriseInquiry.created_at < now() - 90 * 86400))
         ids = list(db.scalars(select(Account.workspace_id).where(Account.active.is_(True))
                               .order_by(Account.last_poll).limit(60)))
     for wid in ids:
