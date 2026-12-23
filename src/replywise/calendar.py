@@ -26,6 +26,9 @@ SCOPES = {"openid", "email", "https://www.googleapis.com/auth/calendar.freebusy"
           "https://www.googleapis.com/auth/calendar.events.owned"}
 BASE = "https://www.googleapis.com/calendar/v3"
 MEETING = re.compile(r"\b(meet|meeting|call|chat|catch up|schedule|availability)\b", re.I)
+SPECIFIC_TIME = re.compile(
+    r"\b(today|tomorrow|this week|next month|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b"
+    r"|\b\d{1,2}\s*(?:am|pm)\b|\b\d{1,2}[/-]\d{1,2}\b", re.I)
 
 
 def callback_url(cfg):
@@ -160,7 +163,7 @@ def busy_intervals(owner, cfg, start, end):
 def draft_suggestions(owner, cfg, subject, body):
     """Offer a few unbooked weekday slots for an explicit meeting request."""
     request = subject + " " + body
-    if not owner.calendar_token_cache or not MEETING.search(request):
+    if not owner.calendar_token_cache or not MEETING.search(request) or SPECIFIC_TIME.search(request):
         return []
     zone = ZoneInfo(owner.calendar_timezone)
     local_now = datetime.now(zone)

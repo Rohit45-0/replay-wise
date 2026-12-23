@@ -508,6 +508,7 @@ def test_meeting_draft_uses_free_times_without_booking(pilot, monkeypatch):
         assert len(slots) == 3
         assert all("Asia/Kolkata" in slot for slot in slots)
         assert calendar.draft_suggestions(owner, cfg, "Workshop room", "Which room?" ) == []
+        assert calendar.draft_suggestions(owner, cfg, "Meeting request", "Can we meet Thursday?") == []
     seen = {}
     def converse(**kwargs):
         seen.update(kwargs)
