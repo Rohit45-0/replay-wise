@@ -6,10 +6,12 @@ Parameters:
   Environment: {Type: String, AllowedValues: [staging, production], Default: staging}
   ModelId: {Type: String, Default: amazon.nova-pro-v1:0}
   AlertEmail: {Type: String}
-  PublicOrigin: {Type: String, Default: ''}
+  DomainName: {Type: String, Default: ''}
+  CertificateArn: {Type: String, Default: ''}
+  HostedZoneId: {Type: String, Default: ''}
 Conditions:
   Production: !Equals [!Ref Environment, production]
-  CustomOrigin: !Not [!Equals [!Ref PublicOrigin, '']]
+  CustomDomain: !Not [!Equals [!Ref DomainName, '']]
 Resources:
   Network:
     Type: AWS::EC2::VPC
@@ -169,7 +171,7 @@ Resources:
           REPLYWISE_COGNITO_POOL: !Ref Customers
           REPLYWISE_COGNITO_CLIENT: !Ref WebClient
           REPLYWISE_MODEL: !Ref ModelId
-          REPLYWISE_PUBLIC_URL: !If [CustomOrigin, !Ref PublicOrigin, !GetAtt Api.ApiEndpoint]
+          REPLYWISE_PUBLIC_URL: !If [CustomDomain, !Sub 'https://${DomainName}', !GetAtt Api.ApiEndpoint]
   WorkerRole:
     Type: AWS::IAM::Role
     Properties:
@@ -210,7 +212,7 @@ Resources:
           REPLYWISE_COGNITO_POOL: !Ref Customers
           REPLYWISE_COGNITO_CLIENT: !Ref WebClient
           REPLYWISE_MODEL: !Ref ModelId
-          REPLYWISE_PUBLIC_URL: !If [CustomOrigin, !Ref PublicOrigin, !GetAtt Api.ApiEndpoint]
+          REPLYWISE_PUBLIC_URL: !If [CustomDomain, !Sub 'https://${DomainName}', !GetAtt Api.ApiEndpoint]
   MigrateRole:
     Type: AWS::IAM::Role
     Properties:
@@ -260,6 +262,42 @@ Resources:
   Stage:
     Type: AWS::ApiGatewayV2::Stage
     Properties: {ApiId: !Ref Api, StageName: '$default', AutoDeploy: true, DefaultRouteSettings: {ThrottlingBurstLimit: 40, ThrottlingRateLimit: 20}}
+  Domain:
+    Type: AWS::ApiGatewayV2::DomainName
+    Condition: CustomDomain
+    Properties:
+      DomainName: !Ref DomainName
+      DomainNameConfigurations: [{CertificateArn: !Ref CertificateArn, EndpointType: REGIONAL, SecurityPolicy: TLS_1_2}]
+  DomainMapping:
+    Type: AWS::ApiGatewayV2::ApiMapping
+    Condition: CustomDomain
+    Properties: {ApiId: !Ref Api, DomainName: !Ref Domain, Stage: !Ref Stage}
+  DomainAlias:
+    Type: AWS::Route53::RecordSet
+    Condition: CustomDomain
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Ref DomainName
+      Type: A
+      AliasTarget: {DNSName: !GetAtt Domain.RegionalDomainName, HostedZoneId: !GetAtt Domain.RegionalHostedZoneId}
+  WwwDomain:
+    Type: AWS::ApiGatewayV2::DomainName
+    Condition: CustomDomain
+    Properties:
+      DomainName: !Sub 'www.${DomainName}'
+      DomainNameConfigurations: [{CertificateArn: !Ref CertificateArn, EndpointType: REGIONAL, SecurityPolicy: TLS_1_2}]
+  WwwMapping:
+    Type: AWS::ApiGatewayV2::ApiMapping
+    Condition: CustomDomain
+    Properties: {ApiId: !Ref Api, DomainName: !Ref WwwDomain, Stage: !Ref Stage}
+  WwwAlias:
+    Type: AWS::Route53::RecordSet
+    Condition: CustomDomain
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Sub 'www.${DomainName}'
+      Type: A
+      AliasTarget: {DNSName: !GetAtt WwwDomain.RegionalDomainName, HostedZoneId: !GetAtt WwwDomain.RegionalHostedZoneId}
   AllowWeb:
     Type: AWS::Lambda::Permission
     Properties:
@@ -323,7 +361,8 @@ Resources:
       TreatMissingData: breaching
       AlarmActions: [!Ref Alerts]
 Outputs:
-  Website: {Value: !GetAtt Api.ApiEndpoint}
+  Website: {Value: !If [CustomDomain, !Sub 'https://${DomainName}', !GetAtt Api.ApiEndpoint]}
+  GeneratedWebsite: {Value: !GetAtt Api.ApiEndpoint}
   ProviderSettings: {Value: !Ref Providers}
   DatabaseInstance: {Value: !Ref Database}
   Pool: {Value: !Ref Customers}

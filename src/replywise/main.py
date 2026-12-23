@@ -6,7 +6,7 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from . import billing, gmail_auth, identity, outlook, workspace
 from sqlalchemy import select
@@ -69,6 +69,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.middleware("http")
     async def browser_security(request: Request, call_next):
+        if runtime_settings.public_url.startswith("https://") and request.method in {"GET", "HEAD"}:
+            host = request.url.hostname or ""
+            apex = runtime_settings.public_url.removeprefix("https://").rstrip("/")
+            old_website = host.endswith(f".execute-api.{runtime_settings.region}.amazonaws.com") and request.url.path in {
+                "/", "/app", "/privacy", "/terms"}
+            if host == "www." + apex or old_website:
+                target = runtime_settings.public_url.rstrip("/") + request.url.path
+                if request.url.query:
+                    target += "?" + request.url.query
+                return RedirectResponse(target, status_code=308, headers={"Cache-Control": "no-store"})
         if (request.url.path.startswith("/api/") and request.method not in {"GET", "HEAD", "OPTIONS"}
                 and request.url.path != "/api/billing/webhook"
                 and (request.headers.get("origin") != runtime_settings.public_url.rstrip("/")

@@ -20,7 +20,7 @@ bash infra/cloudshell.sh EXPECTED_ACCOUNT OPERATOR_EMAIL
 
 With a local named profile use `python infra/deploy.py plan --profile replywise-staging --account EXPECTED_ACCOUNT --region us-east-1 --alerts OPERATOR_EMAIL`. AWS CLI v2 supports [browser login with a named profile](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sign-in.html). For IAM Identity Center use `aws sso login` against a configured profile. For local boto3 with console-login credentials install the matching `boto3[crt]` dependency.
 
-Planning creates or uses the account-owned private artifact bucket, uploads the versioned ZIP and submits a CloudFormation change set. Review the changes, IAM roles and costs in the intended account. Executing the stack starts billable resources including a NAT gateway and public IPv4 address, an RDS PostgreSQL instance with storage, Secrets Manager, and usage charges for functions, traffic and inference. Inspect regional pricing before executing. The API Gateway address supplies a public TLS origin; a custom domain is optional.
+Planning creates or uses the account-owned private artifact bucket, uploads the versioned ZIP and submits a CloudFormation change set. Review the changes, IAM roles and costs in the intended account. Executing the stack starts billable resources including a NAT gateway and public IPv4 address, an RDS PostgreSQL instance with storage, Secrets Manager, and usage charges for functions, traffic and inference. Inspect regional pricing before executing. The API Gateway address supplies the initial public TLS origin.
 
 ```bash
 python3 infra/deploy.py apply --account EXPECTED_ACCOUNT --region us-east-1 --change-set REVIEWED_CHANGE_SET_NAME
@@ -28,6 +28,14 @@ python3 infra/deploy.py status --account EXPECTED_ACCOUNT --region us-east-1
 ```
 
 Confirm the SNS subscription sent to the operator. Stack outputs give the website URL, Cognito pool/app client and provider secret ARN. Check `/health`, `/`, `/app` and the worker heartbeat. Stage and production use different stack names, secrets, user pools and databases. Production uses Multi-AZ RDS, deletion protection and 14 days of backups. Staging retains one day of automated backups. The example has one NAT gateway. Review availability targets, regional model availability and capacity before inviting paying users.
+
+## Use replywise.site as the website
+
+Keep the domain in the personal Replywise AWS account. Create a public Route 53 hosted zone for `replywise.site` and copy any existing DNS records before changing nameservers at the registrar. Request a public ACM certificate in `us-east-1` for `replywise.site` and `www.replywise.site`; add its validation CNAMEs to the authoritative DNS and wait for `ISSUED`. In the Google Cloud OAuth web client, add `https://replywise.site/auth/gmail/callback` to authorized redirect URIs, keeping the generated API Gateway callback during transition. Verify that the domain is permitted in the Google OAuth branding configuration. Configure a Microsoft redirect URI for the branded address if Microsoft sign-in is in use.
+
+Plan the stack update with `--domain replywise.site --certificate-arn CERTIFICATE_ARN --hosted-zone-id ZONE_ID` in addition to the normal staging arguments. Review and apply the change set. It creates regional API Gateway custom domains for the apex and `www`, maps the existing `$default` stage, and adds Route 53 A aliases. Remove any existing `www` CNAME from the Route 53 zone before applying, since it conflicts with the `www` A alias. Test the new domain's TLS, `/health`, `/`, `/app`, and Gmail consent flow. Then change the registrar's nameservers to the four shown by Route 53 and verify public DNS resolution. The `www` address and old generated website navigation redirect to the apex. Existing browser sessions may require signing in again because cookies belong to the old host. The generated API Gateway URL remains available for operational checks and as a rollback route.
+
+Subsequent `infra/deploy.py plan` calls preserve the installed domain settings when the three domain flags are omitted. To return to the generated origin, use all three flags with empty values in a deliberate change set and restore the old Google OAuth callback before reconnecting Gmail.
 
 ## Configure the providers
 

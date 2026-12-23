@@ -1,6 +1,7 @@
 """Prepare or execute an account-checked Replywise CloudFormation change set."""
 import argparse
 import hashlib
+import re
 import time
 from pathlib import Path
 
@@ -19,6 +20,9 @@ def main():
     p.add_argument("--environment", choices=["staging", "production"], default="staging")
     p.add_argument("--alerts", help="Operator email for subscription to AWS alerts")
     p.add_argument("--model", default="amazon.nova-pro-v1:0")
+    p.add_argument("--domain", help="Existing public domain hosted in this account's Route 53 zone")
+    p.add_argument("--certificate-arn", help="Issued ACM certificate for the domain and www name")
+    p.add_argument("--hosted-zone-id", help="Public Route 53 hosted zone for the domain")
     p.add_argument("--change-set")
     args = p.parse_args()
     if not (args.account.isdecimal() and len(args.account) == 12):
@@ -71,15 +75,37 @@ def main():
     key = f"releases/{digest}.zip"
     s3.upload_file(str(artifact), bucket, key, ExtraArgs={"ExpectedBucketOwner":actual, "ServerSideEncryption":"AES256"})
     try:
-        stack_status = cf.describe_stacks(StackName=stack)["Stacks"][0]["StackStatus"]
+        current_stack = cf.describe_stacks(StackName=stack)["Stacks"][0]
+        stack_status = current_stack["StackStatus"]
         kind = "CREATE" if stack_status == "REVIEW_IN_PROGRESS" else "UPDATE"
     except ClientError as exc:
         if "does not exist" not in exc.response["Error"]["Message"]:
             raise
         kind = "CREATE"
+        current_stack = {}
+    previous = {row["ParameterKey"]: row.get("ParameterValue", "")
+                for row in current_stack.get("Parameters", [])}
+    domain = args.domain if args.domain is not None else previous.get("DomainName", "")
+    certificate = args.certificate_arn if args.certificate_arn is not None else previous.get("CertificateArn", "")
+    zone = args.hosted_zone_id if args.hosted_zone_id is not None else previous.get("HostedZoneId", "")
+    if bool(domain) != bool(certificate) or bool(domain) != bool(zone):
+        p.error("Supply --domain, --certificate-arn and --hosted-zone-id together.")
+    if domain:
+        if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*\.)+[a-z]{2,}", domain):
+            p.error("--domain must be a lowercase DNS name without a URL scheme.")
+        if not certificate.startswith(f"arn:aws:acm:{args.region}:{actual}:certificate/"):
+            p.error("The ACM certificate must belong to the expected account and region.")
+        hosted = session.client("route53").get_hosted_zone(Id=zone)["HostedZone"]
+        if hosted["Name"].rstrip(".") != domain or hosted["Config"]["PrivateZone"]:
+            p.error("The hosted zone must be public and match the custom domain.")
+        issued = session.client("acm").describe_certificate(CertificateArn=certificate)["Certificate"]
+        if (issued["Status"] != "ISSUED" or
+                not {domain, "www." + domain}.issubset(issued["SubjectAlternativeNames"])):
+            p.error("Use an issued ACM certificate covering the domain and www name.")
     name = "release-" + digest[:12] + "-" + str(int(time.time()))
     params = {"Environment":args.environment, "ModelId":args.model, "ArtifactBucket":bucket,
-              "ArtifactKey":key, "AlertEmail":args.alerts}
+              "ArtifactKey":key, "AlertEmail":args.alerts, "DomainName":domain,
+              "CertificateArn":certificate, "HostedZoneId":zone}
     result = cf.create_change_set(StackName=stack, ChangeSetName=name, ChangeSetType=kind,
         TemplateBody=(ROOT / "infra" / "template.yml").read_text(encoding="utf8"),
         Capabilities=["CAPABILITY_IAM"], Parameters=[{"ParameterKey":k,"ParameterValue":v} for k,v in params.items()])
