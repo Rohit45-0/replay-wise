@@ -82,7 +82,8 @@ async function load() {
   el("auth").hidden = true; el("dashboard").hidden = false; el("logout").hidden = false;
   el("email-display").textContent = w.email;
   el("mailbox").textContent = w.connected ? w.mailbox : w.mailbox ? "Reconnect " + w.mailbox + " to continue." : "Choose your Gmail or Microsoft 365 work mailbox.";
-  el("monitor-status").textContent = w.error || (w.active ? "Monitoring new Inbox mail" : "Automatic drafts are paused");
+  el("monitor-status").textContent = w.error || (w.active ? "Monitoring new Inbox mail" :
+    "Drafting is paused. Activate drafts to monitor new messages from now on.");
   el("connect").textContent = w.connected ? "Reconnect Outlook" : "Connect Outlook";
   el("connect").hidden = w.provider === "gmail";
   el("connect-gmail").hidden = w.provider === "outlook";
@@ -129,7 +130,7 @@ const params = new URLSearchParams(location.search);
 tab("overview");
 load().then(()=>{
   const outcomes = {
-    ready: "Mailbox connected. Activate when ready.",
+    ready: "Mailbox connected. Drafting is paused until you choose Activate drafts.",
     denied: "Connection canceled. You can try again.",
     permissions: "Grant the requested Gmail permissions to enable background drafting.",
     conflict: "Reconnect the original mailbox for this workspace."
