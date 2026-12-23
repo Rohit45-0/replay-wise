@@ -313,6 +313,12 @@ def test_gmail_worker_from_consent_through_unsent_draft(pilot, monkeypatch):
     assert dashboard["provider"] == "gmail" and dashboard["connected"] and not dashboard["active"]
     assert client.post("/api/outlook/connect").status_code == 409
     assert client.post("/api/workspace/activate").status_code == 200
+    flow = start_gmail(client, cfg)
+    params = {"state": flow["state"][0], "code": "renew"}
+    assert client.get(uri, params=params, follow_redirects=False).headers["location"].endswith("ready")
+    assert client.get("/api/workspace").json()["active"]
+    with database.session_factory.begin() as db:
+        assert db.scalar(select(Account)).gmail_history_id == "100"
     for i in range(3):
         with database.session_factory.begin() as db:
             owner = db.scalar(select(Account))

@@ -99,7 +99,9 @@ def callback(state: str = "", code: str = "", error: str = "", session: Login = 
         db.commit()
         return RedirectResponse(target + "failed", 303)
     owner.mailbox_key, owner.mailbox_email = key, email
-    owner.active, owner.error = False, ""
+    # Reauthorizing the same mailbox renews its grant without revoking the
+    # owner's existing activation or discarding its Inbox checkpoint.
+    owner.error = ""
     audit(db, owner, "Gmail connected")
     try:
         db.commit()

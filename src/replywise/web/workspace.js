@@ -130,7 +130,8 @@ const params = new URLSearchParams(location.search);
 tab("overview");
 load().then(()=>{
   const outcomes = {
-    ready: "Mailbox connected. Drafting is paused until you choose Activate drafts.",
+    ready: workspace.active ? "Mailbox connected. Monitoring new Inbox mail." :
+      "Mailbox connected. Drafting is paused until you choose Activate drafts.",
     denied: "Connection canceled. You can try again.",
     permissions: "Grant the requested Gmail permissions to enable background drafting.",
     conflict: "Reconnect the original mailbox for this workspace."
