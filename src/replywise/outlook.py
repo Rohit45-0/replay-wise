@@ -76,7 +76,6 @@ def callback(request: Request, session: Login = Depends(login), owner: Account =
     owner.mailbox_email = (profile.get("mail") or profile["userPrincipalName"]).lower()
     owner.token_cache = seal(cfg, cache.serialize())
     owner.error = ""
-    owner.active = False
     audit(db, owner, "Outlook connected")
     db.commit()
     return RedirectResponse("/app?connection=ready", 303)

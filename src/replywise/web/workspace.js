@@ -82,15 +82,18 @@ async function load() {
   el("auth").hidden = true; el("dashboard").hidden = false; el("logout").hidden = false;
   el("email-display").textContent = w.email;
   el("mailbox").textContent = w.connected ? w.mailbox : w.mailbox ? "Reconnect " + w.mailbox + " to continue." : "Choose your Gmail or Microsoft 365 work mailbox.";
-  el("monitor-status").textContent = w.error || (w.active ? "Monitoring new Inbox mail" :
-    "Drafting is paused. Activate drafts to monitor new messages from now on.");
+  el("monitor-status").textContent = !w.active ? "Drafting is paused. Activate drafts to monitor new messages from now on." :
+    !w.connected ? "Reconnect your mailbox. Monitoring will resume automatically." :
+    !w.entitled ? "Plan expired. Monitoring will resume when access is restored." :
+    w.error || "Monitoring new Inbox mail";
   el("connect").textContent = w.connected ? "Reconnect Outlook" : "Connect Outlook";
   el("connect").hidden = w.provider === "gmail";
   el("connect-gmail").hidden = w.provider === "outlook";
   el("connect-gmail").disabled = !w.gmail_configured;
   el("connect-gmail").textContent = w.provider === "gmail" ? "Reconnect Gmail" : "Connect Gmail";
   el("gmail-setup").hidden = w.gmail_configured || w.provider === "outlook";
-  el("activation").hidden = !w.connected; el("activation").textContent = w.active ? "Pause drafting" : "Activate drafts";
+  el("activation").hidden = !w.connected && !w.active;
+  el("activation").textContent = w.active ? "Pause drafting" : "Activate drafts";
   el("tone").value = p.tone; el("signature").value = p.signature; el("limit").value = p.daily_limit;
   el("exclusions").value = p.excluded_senders.join("\n"); el("start-hour").value = p.start_hour; el("end-hour").value = p.end_hour;
   const date = new Date(Math.max(w.paid_until,w.trial_until)*1000).toLocaleDateString();
@@ -130,7 +133,8 @@ const params = new URLSearchParams(location.search);
 tab("overview");
 load().then(()=>{
   const outcomes = {
-    ready: workspace.active ? "Mailbox connected. Monitoring new Inbox mail." :
+    ready: workspace.active ? (workspace.entitled ? "Mailbox connected. Monitoring new Inbox mail." :
+      "Mailbox connected. Monitoring will resume when access is restored.") :
       "Mailbox connected. Drafting is paused until you choose Activate drafts.",
     denied: "Connection canceled. You can try again.",
     permissions: "Grant the requested Gmail permissions to enable background drafting.",

@@ -108,6 +108,9 @@ def test_oauth_consent_is_session_bound_and_one_use(pilot, monkeypatch):
     dashboard = client.get("/api/workspace").json()
     assert dashboard["connected"] and not dashboard["active"]
     assert client.post("/api/workspace/activate").json()["active"]
+    assert client.post("/api/outlook/connect").status_code == 200
+    assert client.get(path, follow_redirects=False).status_code == 303
+    assert client.get("/api/workspace").json()["active"]
     assert client.post("/api/workspace/disconnect").status_code == 200
     assert client.post("/api/workspace/activate").status_code == 409
 
@@ -250,6 +253,7 @@ def test_gmail_worker_from_consent_through_unsent_draft(pilot, monkeypatch):
     flow = start_gmail(client, cfg)
     t = now()
     query_log, writes = [], []
+    profile_calls = []
     def response(url, body, status=200):
         return httpx.Response(status, json=body, request=httpx.Request("GET", url))
     def post(url, **kw):
@@ -277,12 +281,16 @@ def test_gmail_worker_from_consent_through_unsent_draft(pilot, monkeypatch):
         if url == "https://openidconnect.googleapis.com/v1/userinfo":
             return response(url, {"sub": "google-user-1"})
         if url == gmail.BASE + "/profile":
-            return response(url, {"historyId": "100", "emailAddress": "ada@example.com"})
+            profile_calls.append(True)
+            return response(url, {"historyId": "300" if len(profile_calls) > 3 else "100",
+                                  "emailAddress": "ada@example.com"})
         if url == gmail.BASE + "/history":
             query_log.append(dict(params))
             assert params["labelId"] == "INBOX" and params["historyTypes"] == "messageAdded"
             if params["startHistoryId"] == "200":
                 return response(url, {}, status=404)
+            if params["startHistoryId"] == "300":
+                return response(url, {"historyId": "300"})
             assert params["startHistoryId"] == "100"
             ids = ["old", "new"] if "pageToken" not in params else ["new"]
             result = {"historyId": "200", "history": [{"messagesAdded": [{"message": {"id": i}} for i in ids]}]}
@@ -328,9 +336,56 @@ def test_gmail_worker_from_consent_through_unsent_draft(pilot, monkeypatch):
     assert len(writes) == 1 and len(query_log) == 3
     dashboard = client.get("/api/workspace").json()
     assert [j["state"] for j in dashboard["jobs"]] == ["drafted"]
-    assert not dashboard["active"] and "history expired" in dashboard["error"]
+    assert dashboard["active"] and "history gap" in dashboard["error"]
+    with database.session_factory.begin() as db:
+        owner = db.scalar(select(Account))
+        assert owner.gmail_history_id == "300"
+        owner.last_poll = 0
+    worker.tick(database, cfg)
+    assert client.get("/api/workspace").json()["active"]
+    assert len(writes) == 1 and len(query_log) == 4
     assert client.post("/api/workspace/disconnect").status_code == 200
     assert not client.get("/api/workspace").json()["connected"]
+
+
+def test_monitoring_intent_survives_plan_and_connection_interruptions(pilot, monkeypatch):
+    client, database, cfg = pilot
+    signin(client)
+    with database.session_factory.begin() as db:
+        owner = db.scalar(select(Account))
+        owner.mailbox_key, owner.mailbox_email = "gmail:fixture", "ada@example.com"
+        owner.token_cache, owner.gmail_history_id = "fixture-token", "100"
+        owner.active, owner.trial_until, owner.since = True, now() - 1, now() - 100
+        db.add(Job(workspace_id=owner.workspace_id, mailbox_key=owner.mailbox_key,
+                   message_id="waiting", received=now() - 10))
+    worker.tick(database, cfg)
+    dashboard = client.get("/api/workspace").json()
+    assert dashboard["active"] and dashboard["connected"] and not dashboard["entitled"]
+    assert "Plan expired" in dashboard["error"]
+    assert dashboard["jobs"][0]["state"] == "skipped"
+    with database.session_factory.begin() as db:
+        owner = db.scalar(select(Account))
+        assert owner.gmail_history_id is None
+        owner.paid_until, owner.last_poll = now() + 3600, 0
+    mailbox = SimpleNamespace(get=lambda *args: {"historyId": "900"})
+    monkeypatch.setattr(worker, "gmail_for", lambda *args: mailbox)
+    worker.tick(database, cfg)
+    dashboard = client.get("/api/workspace").json()
+    assert dashboard["active"] and dashboard["entitled"] and not dashboard["error"]
+    with database.session_factory.begin() as db:
+        owner = db.scalar(select(Account))
+        assert owner.gmail_history_id == "900"
+        owner.last_poll = 0
+    def lost_grant(*args):
+        raise outlook.Reconnect()
+    mailbox.changes = lost_grant
+    worker.tick(database, cfg)
+    dashboard = client.get("/api/workspace").json()
+    assert dashboard["active"] and not dashboard["connected"]
+    assert "Reconnect" in dashboard["error"]
+    assert client.post("/api/workspace/pause").json() == {"active": False}
+    dashboard = client.get("/api/workspace").json()
+    assert not dashboard["active"] and not dashboard["error"]
 
 
 def test_gmail_refuses_attachments_and_third_party_threads():

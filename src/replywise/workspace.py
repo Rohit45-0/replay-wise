@@ -124,6 +124,7 @@ def activate(owner: Account = Depends(account), cfg: Settings = Depends(settings
 
 def stop(owner, db):
     owner.active = False
+    owner.error = ""
     queued = db.scalars(select(Job).where(Job.workspace_id == owner.workspace_id, Job.state == "queued"))
     for job in queued:
         job.state, job.reason = "skipped", "Monitoring stopped."

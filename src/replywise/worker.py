@@ -53,22 +53,41 @@ def ingest(db, owner, graph, end):
 def scan(database, wid, cfg):
     with database.session_factory.begin() as db:
         owner = locked(db, wid)
-        if not enabled(owner):
-            if owner and owner.active:
-                owner.active = False
-                audit(db, owner, "Monitoring stopped at end of entitlement")
+        if not owner or not owner.active:
             return
         if now() - owner.last_poll < 20:
             return
         owner.last_poll = now()
+        if not owner.token_cache:
+            owner.error = "Reconnect your mailbox. Monitoring will resume automatically."
+            return
+        if not entitled(owner):
+            if owner.error != "Plan expired. Monitoring will resume when access is restored.":
+                audit(db, owner, "Monitoring awaiting plan renewal")
+            owner.error = "Plan expired. Monitoring will resume when access is restored."
+            # A renewed plan starts with new arrivals, not mail from the unpaid gap.
+            owner.since = now()
+            owner.cursor = owner.since
+            owner.gmail_history_id = None
+            owner.next_page, owner.window_end = "", 0
+            for job in db.scalars(select(Job).where(Job.workspace_id == wid, Job.state == "queued")):
+                job.state, job.reason = "skipped", "Plan expired before processing."
+            return
+        if owner.provider == "gmail" and not owner.gmail_history_id:
+            owner.gmail_history_id = gmail_for(owner, cfg).get("/profile", {"fields": "historyId"})["historyId"]
+            owner.since = now()
+            owner.error = ""
+            audit(db, owner, "Monitoring resumed after plan renewal")
+            return
         if owner.provider == "gmail":
+            gmail = gmail_for(owner, cfg)
             try:
-                rows, checkpoint, token = gmail_for(owner, cfg).changes(
-                    owner.gmail_history_id, owner.next_page, owner.since)
+                rows, checkpoint, token = gmail.changes(owner.gmail_history_id, owner.next_page, owner.since)
             except HistoryExpired:
-                owner.active = False
-                owner.error = "Gmail history expired. Activate again to monitor new arrivals."
-                audit(db, owner, "Paused after Gmail checkpoint expired")
+                owner.gmail_history_id = gmail.get("/profile", {"fields": "historyId"})["historyId"]
+                owner.next_page = ""
+                owner.error = "Gmail history gap. Monitoring restarted for new mail; check the gap manually."
+                audit(db, owner, "Gmail history gap; monitoring restarted from current Inbox")
                 return
             enqueue(db, owner, rows)
             owner.next_page = token
@@ -187,8 +206,8 @@ def tick(database, cfg, seconds=40):
                 if owner:
                     owner.last_poll = now()
                     if isinstance(exc, Reconnect):
-                        owner.active, owner.token_cache = False, ""
-                        owner.error = "Reconnect your mailbox to continue."
+                        owner.token_cache = ""
+                        owner.error = "Reconnect your mailbox. Monitoring will resume automatically."
                     else:
                         owner.error = "Worker needs attention. Inspect held items and your mailbox Drafts."
             log.warning("Mailbox processing needs attention (%s)", type(exc).__name__)
