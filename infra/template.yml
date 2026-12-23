@@ -7,7 +7,7 @@ Parameters:
   ModelId: {Type: String, Default: amazon.nova-pro-v1:0}
   AlertEmail: {Type: String}
   DomainName: {Type: String, Default: ''}
-  CertificateArn: {Type: String, Default: ''}
+  CertificateArn: {Type: String}
   HostedZoneId: {Type: String, Default: ''}
 Conditions:
   Production: !Equals [!Ref Environment, production]
