@@ -1,5 +1,9 @@
 # Deploy the Replywise pilot
 
+## Latest staging check (23 December 2026)
+
+The Personal/Enterprise and Google Calendar release is deployed to the personal Replywise staging stack in account `923099993483`. CloudFormation completed, `https://replywise.site/health` returned HTTP 200 with a healthy database, and the public site served both edition paths and the Calendar workspace assets. Nineteen automated tests and both GitHub pilot checks passed; the provider calls in those tests are mocked. Google Cloud shows the Calendar API enabled, the branded callback saved, and the free/busy and owned-event scopes registered. The AWS ProviderSettings secret has `calendar_enabled=true`. A live user consent, free/busy query, unsent meeting draft and approved event have **not** yet been verified. The SNS subscription for `gamesmeniac@gmail.com` still appeared as `PendingConfirmation` on the last AWS check, so Enterprise inquiry alerts are not yet proven delivered; inquiries remain stored in the database.
+
 Use a dedicated Replywise account and environment. A named local AWS CLI profile with temporary credentials works, or open CloudShell inside the intended AWS console account. The deployment tool checks STS against the expected account before touching S3 or CloudFormation.
 
 ## Build the release
